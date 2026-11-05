@@ -65,6 +65,9 @@ namespace Playnite.Plugins
     public class ExtensionFactory : ObservableObject, IDisposable
     {
         private static ILogger logger = LogManager.GetLogger();
+        // Callbacks slower than these thresholds get logged as warnings (they block the UI thread).
+        private const long GameSelectedCallbackWarnThresholdMs = 50;
+        private const long CallbackWarnThresholdMs = 500;
         private readonly IGameDatabase database;
         private readonly GameControllerFactory controllers;
         private readonly Func<ExtensionManifest, IPlayniteAPI> apiGenerator;
@@ -523,7 +526,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnGameUninstalled(callbackArgs);
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameUninstalled", CallbackWarnThresholdMs))
+                    {
+                        script.OnGameUninstalled(callbackArgs);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -535,7 +541,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnGameUninstalled(callbackArgs);
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameUninstalled", CallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnGameUninstalled(callbackArgs);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -566,7 +575,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnGameStopped(callbackArgs);
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameStopped", CallbackWarnThresholdMs))
+                    {
+                        script.OnGameStopped(callbackArgs);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -578,7 +590,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnGameStopped(callbackArgs);
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameStopped", CallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnGameStopped(callbackArgs);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -593,7 +608,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnGameStartupCancelled(args);
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameStartupCancelled", CallbackWarnThresholdMs))
+                    {
+                        script.OnGameStartupCancelled(args);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -605,7 +623,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnGameStartupCancelled(args);
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameStartupCancelled", CallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnGameStartupCancelled(args);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -620,7 +641,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnGameStarting(args);
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameStarting", CallbackWarnThresholdMs))
+                    {
+                        script.OnGameStarting(args);
+                    }
                     if (args.CancelStartup)
                     {
                         return;
@@ -636,7 +660,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnGameStarting(args);
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameStarting", CallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnGameStarting(args);
+                    }
                     if (args.CancelStartup)
                     {
                         return;
@@ -669,7 +696,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnGameStarted(callbackArgs);
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameStarted", CallbackWarnThresholdMs))
+                    {
+                        script.OnGameStarted(callbackArgs);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -681,7 +711,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnGameStarted(callbackArgs);
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameStarted", CallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnGameStarted(callbackArgs);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -703,7 +736,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnGameInstalled(callbackArgs);
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameInstalled", CallbackWarnThresholdMs))
+                    {
+                        script.OnGameInstalled(callbackArgs);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -715,7 +751,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnGameInstalled(callbackArgs);
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameInstalled", CallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnGameInstalled(callbackArgs);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -737,7 +776,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnGameInstallationCancelled(callbackArgs);
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameInstallationCancelled", CallbackWarnThresholdMs))
+                    {
+                        script.OnGameInstallationCancelled(callbackArgs);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -749,7 +791,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnGameInstallationCancelled(callbackArgs);
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameInstallationCancelled", CallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnGameInstallationCancelled(callbackArgs);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -765,7 +810,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnGameSelected(args);
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameSelected", GameSelectedCallbackWarnThresholdMs))
+                    {
+                        script.OnGameSelected(args);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -777,7 +825,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnGameSelected(args);
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameSelected", GameSelectedCallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnGameSelected(args);
+                    }
                 }
                 catch (Exception e)
                 {
@@ -792,7 +843,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnApplicationStarted();
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnApplicationStarted", CallbackWarnThresholdMs))
+                    {
+                        script.OnApplicationStarted();
+                    }
                 }
                 catch (Exception e)
                 {
@@ -804,7 +858,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnApplicationStarted(new SDK.Events.OnApplicationStartedEventArgs());
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnApplicationStarted", CallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnApplicationStarted(new SDK.Events.OnApplicationStartedEventArgs());
+                    }
                 }
                 catch (Exception e)
                 {
@@ -819,7 +876,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnApplicationStopped();
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnApplicationStopped", CallbackWarnThresholdMs))
+                    {
+                        script.OnApplicationStopped();
+                    }
                 }
                 catch (Exception e)
                 {
@@ -831,7 +891,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnApplicationStopped(new SDK.Events.OnApplicationStoppedEventArgs());
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnApplicationStopped", CallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnApplicationStopped(new SDK.Events.OnApplicationStoppedEventArgs());
+                    }
                 }
                 catch (Exception e)
                 {
@@ -846,7 +909,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    script.OnLibraryUpdated();
+                    using (new SlowCallbackTimer($"{script.Name} script", "OnLibraryUpdated", CallbackWarnThresholdMs))
+                    {
+                        script.OnLibraryUpdated();
+                    }
                 }
                 catch (Exception e)
                 {
@@ -858,7 +924,10 @@ namespace Playnite.Plugins
             {
                 try
                 {
-                    plugin.Plugin.OnLibraryUpdated(new SDK.Events.OnLibraryUpdatedEventArgs());
+                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnLibraryUpdated", CallbackWarnThresholdMs))
+                    {
+                        plugin.Plugin.OnLibraryUpdated(new SDK.Events.OnLibraryUpdatedEventArgs());
+                    }
                 }
                 catch (Exception e)
                 {

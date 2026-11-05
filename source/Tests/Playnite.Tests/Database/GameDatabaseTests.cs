@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -170,6 +170,90 @@ namespace Playnite.Tests.Database
                 newGame.CategoryIds = new List<Guid> { addedCat.Id, addedCat2.Id };
                 db.Games.Add(newGame);
                 Assert.AreEqual(2, db.UsedCategories.Count);
+            }
+        }
+
+        [Test]
+        public void UsedItemsLoadedOnOpenTest()
+        {
+            using (var temp = TempDirectory.Create())
+            {
+                var platform = new Platform("platform");
+                var genre = new Genre("genre");
+                var developer = new Company("developer");
+                var publisher = new Company("publisher");
+                var unusedCompany = new Company("unused company");
+                var tag1 = new Tag("tag1");
+                var tag2 = new Tag("tag2");
+                var unusedTag = new Tag("unused tag");
+                var category = new Category("category");
+                var series = new Series("series");
+                var ageRating = new AgeRating("age rating");
+                var region = new Region("region");
+                var source = new GameSource("source");
+                var feature = new GameFeature("feature");
+                var completionStatus = new CompletionStatus("status");
+                var missingId = Guid.NewGuid();
+
+                using (var db = new GameDatabase(temp.TempPath))
+                {
+                    db.OpenDatabase();
+                    db.Platforms.Add(platform);
+                    db.Genres.Add(genre);
+                    db.Companies.Add(new List<Company> { developer, publisher, unusedCompany });
+                    db.Tags.Add(new List<Tag> { tag1, tag2, unusedTag });
+                    db.Categories.Add(category);
+                    db.Series.Add(series);
+                    db.AgeRatings.Add(ageRating);
+                    db.Regions.Add(region);
+                    db.Sources.Add(source);
+                    db.Features.Add(feature);
+                    db.CompletionStatuses.Add(completionStatus);
+
+                    db.Games.Add(new Game("game1")
+                    {
+                        PlatformIds = new List<Guid> { platform.Id, missingId },
+                        GenreIds = new List<Guid> { genre.Id },
+                        DeveloperIds = new List<Guid> { developer.Id },
+                        PublisherIds = new List<Guid> { publisher.Id, missingId },
+                        TagIds = new List<Guid> { tag1.Id, missingId },
+                        CategoryIds = new List<Guid> { category.Id },
+                        SeriesIds = new List<Guid> { series.Id },
+                        AgeRatingIds = new List<Guid> { ageRating.Id },
+                        RegionIds = new List<Guid> { region.Id },
+                        SourceId = source.Id,
+                        FeatureIds = new List<Guid> { feature.Id },
+                        CompletionStatusId = completionStatus.Id
+                    });
+
+                    db.Games.Add(new Game("game2")
+                    {
+                        PlatformIds = new List<Guid> { platform.Id },
+                        DeveloperIds = new List<Guid> { developer.Id, missingId },
+                        TagIds = new List<Guid> { tag2.Id, tag1.Id },
+                        SourceId = missingId,
+                        CompletionStatusId = missingId
+                    });
+
+                    db.Games.Add(new Game("game3"));
+                }
+
+                using (var db = new GameDatabase(temp.TempPath))
+                {
+                    db.OpenDatabase();
+                    CollectionAssert.AreEquivalent(new[] { platform.Id }, db.UsedPlatforms);
+                    CollectionAssert.AreEquivalent(new[] { genre.Id }, db.UsedGenres);
+                    CollectionAssert.AreEquivalent(new[] { developer.Id }, db.UsedDevelopers);
+                    CollectionAssert.AreEquivalent(new[] { publisher.Id }, db.UsedPublishers);
+                    CollectionAssert.AreEquivalent(new[] { tag1.Id, tag2.Id }, db.UsedTags);
+                    CollectionAssert.AreEquivalent(new[] { category.Id }, db.UsedCategories);
+                    CollectionAssert.AreEquivalent(new[] { series.Id }, db.UsedSeries);
+                    CollectionAssert.AreEquivalent(new[] { ageRating.Id }, db.UsedAgeRatings);
+                    CollectionAssert.AreEquivalent(new[] { region.Id }, db.UsedRegions);
+                    CollectionAssert.AreEquivalent(new[] { source.Id }, db.UsedSources);
+                    CollectionAssert.AreEquivalent(new[] { feature.Id }, db.UsedFeastures);
+                    CollectionAssert.AreEquivalent(new[] { completionStatus.Id }, db.UsedCompletionStatuses);
+                }
             }
         }
 

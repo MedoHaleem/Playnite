@@ -36,6 +36,7 @@ namespace Playnite.Controls
         private object currentSource = null;
         private System.Timers.Timer sourceChangeTimer = new System.Timers.Timer() { AutoReset = false };
         private object newSource;
+        private int loadRequestVersion = 0;
         private readonly SynchronizationContext context;
 
         internal Storyboard Image1FadeIn;
@@ -199,7 +200,6 @@ namespace Playnite.Controls
         {
             Image1.Source = null;
             Image1.UpdateLayout();
-            GC.Collect();
         }
 
         private void Image2FadeOut_Completed(object sender, EventArgs e)
@@ -268,16 +268,24 @@ namespace Playnite.Controls
             var blurEnabled = IsBlurEnabled;
             var highQuality = HighQualityBlur;
             BitmapSource image = null;
-            currentSource = newSource;
-            if (newSource != null)
+            var requestedSource = newSource;
+            var requestVersion = Interlocked.Increment(ref loadRequestVersion);
+            currentSource = requestedSource;
+            if (requestedSource != null)
             {
                 image = await Task.Factory.StartNew(() =>
                 {
-                    if (newSource is string str)
+                    // A newer source was requested before decoding started, skip decoding entirely.
+                    if (Volatile.Read(ref loadRequestVersion) != requestVersion)
+                    {
+                        return null;
+                    }
+
+                    if (requestedSource is string str)
                     {
                         return ImageSourceManager.GetImage(str, false);
                     }
-                    else if (newSource is BitmapLoadProperties props)
+                    else if (requestedSource is BitmapLoadProperties props)
                     {
                         return ImageSourceManager.GetImage(props.Source, false, props);
                     }
@@ -286,6 +294,12 @@ namespace Playnite.Controls
                         return null;
                     }
                 });
+
+                // A newer source was requested while decoding, drop this result.
+                if (Volatile.Read(ref loadRequestVersion) != requestVersion)
+                {
+                    return;
+                }
             }
 
             if (blurEnabled)

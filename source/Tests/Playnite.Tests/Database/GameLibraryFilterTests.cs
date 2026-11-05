@@ -19,6 +19,8 @@ namespace Playnite.Tests.Database
         private Game GameB { get; set; }
         private Game GameBoth { get; set; }
         private Game GameHidden { get; set; }
+        private Tag TagCinematic { get; set; }
+        private Tag TagSurreal { get; set; }
 
         private readonly Guid SteamPluginId = Guid.NewGuid();
         private readonly Guid XboxPluginId = Guid.NewGuid();
@@ -52,8 +54,8 @@ namespace Playnite.Tests.Database
             GameDatabase.Series.Add("Forza");
             GameDatabase.Sources.Add("Steam");
             GameDatabase.Sources.Add("Xbox");
-            GameDatabase.Tags.Add("Cinematic");
-            GameDatabase.Tags.Add("Surreal");
+            TagCinematic = GameDatabase.Tags.Add("Cinematic");
+            TagSurreal = GameDatabase.Tags.Add("Surreal");
 
             var now = DateTime.Now;
 
@@ -102,7 +104,7 @@ namespace Playnite.Tests.Database
                 PlatformIds = new List<Guid> { GameDatabase.Platforms.First().Id },
                 RegionIds = new List<Guid> { GameDatabase.Regions.First().Id },
                 SeriesIds = new List<Guid> { GameDatabase.Series.First().Id },
-                TagIds = new List<Guid> { GameDatabase.Tags.First().Id },
+                TagIds = new List<Guid> { TagCinematic.Id },
             };
 
             GameB = new Game("Game Beta")
@@ -131,7 +133,7 @@ namespace Playnite.Tests.Database
                 PlatformIds = new List<Guid> { GameDatabase.Platforms.Last().Id },
                 RegionIds = new List<Guid> { GameDatabase.Regions.Last().Id },
                 SeriesIds = new List<Guid> { GameDatabase.Series.Last().Id },
-                TagIds = new List<Guid> { GameDatabase.Tags.Last().Id },
+                TagIds = new List<Guid> { TagSurreal.Id },
             };
 
             GameBoth = new Game("Game Both")
@@ -392,7 +394,7 @@ namespace Playnite.Tests.Database
         {
             var filterSettings = new FilterSettings
             {
-                Tag = new IdItemFilterItemProperties(GameDatabase.Tags.First().Id),
+                Tag = new IdItemFilterItemProperties(TagCinematic.Id),
             };
 
             var filteredGames = GameDatabase.GetFilteredGames(filterSettings, useFuzzyNameMatch: false).ToList();
@@ -413,7 +415,7 @@ namespace Playnite.Tests.Database
                 return GameDatabase.GetFilteredGames(filterSettings, useFuzzyNameMatch: false).ToList();
             }
 
-            var firstTag = GameDatabase.Tags.First().Id;
+            var firstTag = TagCinematic.Id;
             AssertCollectionsContentsAreEqual(FilterTags(new List<Guid> { Guid.Empty }, false), GameNone);
             AssertCollectionsContentsAreEqual(FilterTags(new List<Guid> { Guid.Empty }, true), GameNone);
             AssertCollectionsContentsAreEqual(FilterTags(new List<Guid> { Guid.Empty, firstTag }, false), GameNone, GameA, GameBoth);
@@ -483,13 +485,13 @@ namespace Playnite.Tests.Database
         {
             var filterSettings = new FilterSettings
             {
-                Tag = new IdItemFilterItemProperties(GameDatabase.Tags.First().Id),
+                Tag = new IdItemFilterItemProperties(TagCinematic.Id),
             };
 
             Assert.IsFalse(GameDatabase.GetGameMatchesFilter(GameB, filterSettings, false));
             Assert.IsFalse(GameDatabase.GetGameMatchesFilter(GameB, filterSettings, true));
 
-            filterSettings.Tag = new IdItemFilterItemProperties(GameDatabase.Tags.Last().Id);
+            filterSettings.Tag = new IdItemFilterItemProperties(TagSurreal.Id);
             Assert.IsTrue(GameDatabase.GetGameMatchesFilter(GameB, filterSettings, false));
             Assert.IsTrue(GameDatabase.GetGameMatchesFilter(GameB, filterSettings, true));
 

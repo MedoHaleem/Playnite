@@ -16,6 +16,8 @@ namespace Playnite.Common
 {
     public class CacheItem
     {
+        private static long accessCounter = 0;
+
         public object CacheObject
         {
             get;
@@ -41,17 +43,30 @@ namespace Playnite.Common
             get;
         } = new Dictionary<string, object>();
 
+        // Monotonic access order, DateTime.Now resolution is too coarse to order accesses reliably.
+        internal long AccessStamp
+        {
+            get; private set;
+        }
+
         public CacheItem(object item, long size)
         {
             CacheObject = item;
             CachedTime = DateTime.Now;
             LastAccess = CachedTime;
             Size = size;
+            AccessStamp = Interlocked.Increment(ref accessCounter);
         }
 
         public CacheItem(object item, long size, Dictionary<string, object> metadata) : this (item, size)
         {
             Metadata = metadata;
+        }
+
+        internal void Touch()
+        {
+            LastAccess = DateTime.Now;
+            AccessStamp = Interlocked.Increment(ref accessCounter);
         }
     }
 
@@ -59,34 +74,52 @@ namespace Playnite.Common
     {
         private static readonly ILogger logger = LogManager.GetLogger();
         private ConcurrentDictionary<string, CacheItem> cache = new ConcurrentDictionary<string, CacheItem>();
+        private readonly object evictionLock = new object();
         private long memorySizeLimit = 0;
+        private long lowWaterMark = 0;
         private long currentSize = 0;
+
+        public long CurrentSize => Interlocked.Read(ref currentSize);
 
         public MemoryCache(long memoryLimit)
         {
             memorySizeLimit = memoryLimit;
+            lowWaterMark = memoryLimit * 85 / 100;
         }
 
         public void Clear()
         {
-            cache.Clear();
-            currentSize = 0;
-            GC.Collect();
+            // Remove items one by one so size accounting stays exact even with concurrent inserts.
+            foreach (var key in cache.Keys)
+            {
+                TryRemove(key);
+            }
         }
 
-        private void ReleaseOldestItems()
+        private void ReleaseOldestItems(string keepId)
         {
-            // ToArray reason:
-            // https://stackoverflow.com/questions/11692389/getting-argument-exception-in-concurrent-dictionary-when-sorting-and-displaying
-            foreach (var item in cache.ToArray().OrderBy(a => a.Value.LastAccess))
+            lock (evictionLock)
             {
-                if (currentSize > memorySizeLimit)
+                if (CurrentSize <= memorySizeLimit)
                 {
-                    TryRemove(item.Key, out var removed);
+                    return;
                 }
-                else
+
+                // ToArray reason:
+                // https://stackoverflow.com/questions/11692389/getting-argument-exception-in-concurrent-dictionary-when-sorting-and-displaying
+                foreach (var item in cache.ToArray().OrderBy(a => a.Value.AccessStamp))
                 {
-                    break;
+                    if (CurrentSize <= lowWaterMark)
+                    {
+                        break;
+                    }
+
+                    if (item.Key == keepId)
+                    {
+                        continue;
+                    }
+
+                    TryRemove(item.Key);
                 }
             }
         }
@@ -99,20 +132,18 @@ namespace Playnite.Common
                 return false;
             }
 
-            Interlocked.Add(ref currentSize, size);
-            if (currentSize > memorySizeLimit)
+            var cacheItem = metadata == null ? new CacheItem(item, size) : new CacheItem(item, size, metadata);
+            if (!cache.TryAdd(id, cacheItem))
             {
-                ReleaseOldestItems();
+                return false;
             }
 
-            if (metadata == null)
+            if (Interlocked.Add(ref currentSize, size) > memorySizeLimit)
             {
-                return cache.TryAdd(id, new CacheItem(item, size));
+                ReleaseOldestItems(id);
             }
-            else
-            {
-                return cache.TryAdd(id, new CacheItem(item, size, metadata));
-            }
+
+            return true;
         }
 
         public bool TryRemove(string id, out CacheItem item)
@@ -147,7 +178,7 @@ namespace Playnite.Common
         {
             if (cache.TryGetValue(id, out var cacheItem))
             {
-                cacheItem.LastAccess = DateTime.Now;
+                cacheItem.Touch();
                 item = cacheItem;
                 return true;
             }

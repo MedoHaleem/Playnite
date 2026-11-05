@@ -374,6 +374,137 @@ namespace Playnite.Tests.Database
             AssertCollectionsContentsAreEqual(FilterCompletionStatus("not played, beaten", false), GameA, GameBoth);
         }
 
+        [Test]
+        public void SingleIdFacetMatchesOnlyGamesWithThatId()
+        {
+            var filterSettings = new FilterSettings
+            {
+                Source = new IdItemFilterItemProperties(GameDatabase.Sources.First().Id),
+            };
+
+            var filteredGames = GameDatabase.GetFilteredGames(filterSettings, useFuzzyNameMatch: false).ToList();
+
+            AssertCollectionsContentsAreEqual(filteredGames, GameA);
+        }
+
+        [Test]
+        public void ListIdFacetSingleSelection()
+        {
+            var filterSettings = new FilterSettings
+            {
+                Tag = new IdItemFilterItemProperties(GameDatabase.Tags.First().Id),
+            };
+
+            var filteredGames = GameDatabase.GetFilteredGames(filterSettings, useFuzzyNameMatch: false).ToList();
+
+            AssertCollectionsContentsAreEqual(filteredGames, GameA, GameBoth);
+        }
+
+        [Test]
+        public void ListFacetNoneSelectionMatchesGamesWithoutValues()
+        {
+            List<Game> FilterTags(List<Guid> ids, bool and)
+            {
+                var filterSettings = new FilterSettings
+                {
+                    Tag = new IdItemFilterItemProperties(ids),
+                    UseAndFilteringStyle = and,
+                };
+                return GameDatabase.GetFilteredGames(filterSettings, useFuzzyNameMatch: false).ToList();
+            }
+
+            var firstTag = GameDatabase.Tags.First().Id;
+            AssertCollectionsContentsAreEqual(FilterTags(new List<Guid> { Guid.Empty }, false), GameNone);
+            AssertCollectionsContentsAreEqual(FilterTags(new List<Guid> { Guid.Empty }, true), GameNone);
+            AssertCollectionsContentsAreEqual(FilterTags(new List<Guid> { Guid.Empty, firstTag }, false), GameNone, GameA, GameBoth);
+            AssertCollectionsContentsAreEqual(FilterTags(new List<Guid> { Guid.Empty, firstTag }, true), expected: Array.Empty<Game>());
+        }
+
+        [Test]
+        public void ListTextFacetMatchesPartialNames()
+        {
+            List<Game> FilterTags(string text, bool and)
+            {
+                var filterSettings = new FilterSettings
+                {
+                    Tag = new IdItemFilterItemProperties(text),
+                    UseAndFilteringStyle = and,
+                };
+                return GameDatabase.GetFilteredGames(filterSettings, useFuzzyNameMatch: false).ToList();
+            }
+
+            AssertCollectionsContentsAreEqual(FilterTags("cine", false), GameA, GameBoth);
+            AssertCollectionsContentsAreEqual(FilterTags("cine", true), GameA, GameBoth);
+            AssertCollectionsContentsAreEqual(FilterTags("cine, surr", false), GameA, GameB, GameBoth);
+            AssertCollectionsContentsAreEqual(FilterTags("cine, surr", true), GameBoth);
+            AssertCollectionsContentsAreEqual(FilterTags("nonexistent", false), expected: Array.Empty<Game>());
+        }
+
+        [Test]
+        public void TextAndIdFacetsCombine()
+        {
+            var filterSettings = new FilterSettings
+            {
+                Genre = new IdItemFilterItemProperties(GameDatabase.Genres.Last().Id),
+                Tag = new IdItemFilterItemProperties("cine"),
+            };
+
+            var filteredGames = GameDatabase.GetFilteredGames(filterSettings, useFuzzyNameMatch: false).ToList();
+
+            AssertCollectionsContentsAreEqual(filteredGames, GameBoth);
+        }
+
+        [Test]
+        public void CompletionStatusNoneMatchesLegacyMaxGuid()
+        {
+            var legacyNoneGame = new Game("Legacy none") { CompletionStatusId = Constants.MaxGuidVal };
+
+            var noneFilter = new FilterSettings { CompletionStatuses = new IdItemFilterItemProperties(Guid.Empty) };
+            Assert.IsTrue(GameDatabase.GetGameMatchesFilter(legacyNoneGame, noneFilter, false));
+
+            var playedFilter = new FilterSettings { CompletionStatuses = new IdItemFilterItemProperties(GameDatabase.CompletionStatuses.First().Id) };
+            Assert.IsFalse(GameDatabase.GetGameMatchesFilter(legacyNoneGame, playedFilter, false));
+        }
+
+        [Test]
+        public void GetGameMatchesFilterMatchesGetFilteredGames()
+        {
+            var filterSettings = GetMultipleValueFieldFilterSettings();
+            filterSettings.UseAndFilteringStyle = true;
+
+            var all = new[] { GameNone, GameA, GameB, GameBoth, GameHidden };
+            var matched = all.Where(g => GameDatabase.GetGameMatchesFilter(g, filterSettings, false)).ToList();
+
+            AssertCollectionsContentsAreEqual(matched, GameBoth);
+        }
+
+        [Test]
+        public void GetGameMatchesFilterSeesMutationsOfSameSettings()
+        {
+            var filterSettings = new FilterSettings
+            {
+                Tag = new IdItemFilterItemProperties(GameDatabase.Tags.First().Id),
+            };
+
+            Assert.IsFalse(GameDatabase.GetGameMatchesFilter(GameB, filterSettings, false));
+            Assert.IsFalse(GameDatabase.GetGameMatchesFilter(GameB, filterSettings, true));
+
+            filterSettings.Tag = new IdItemFilterItemProperties(GameDatabase.Tags.Last().Id);
+            Assert.IsTrue(GameDatabase.GetGameMatchesFilter(GameB, filterSettings, false));
+            Assert.IsTrue(GameDatabase.GetGameMatchesFilter(GameB, filterSettings, true));
+
+            filterSettings.Tag = new IdItemFilterItemProperties(GameDatabase.Tags.Select(x => x.Id).ToList());
+            Assert.IsTrue(GameDatabase.GetGameMatchesFilter(GameB, filterSettings, false));
+            filterSettings.UseAndFilteringStyle = true;
+            Assert.IsFalse(GameDatabase.GetGameMatchesFilter(GameB, filterSettings, false));
+            Assert.IsTrue(GameDatabase.GetGameMatchesFilter(GameBoth, filterSettings, false));
+
+            filterSettings.Name = "xyzq";
+            Assert.IsFalse(GameDatabase.GetGameMatchesFilter(GameBoth, filterSettings, true));
+            filterSettings.Name = "both";
+            Assert.IsTrue(GameDatabase.GetGameMatchesFilter(GameBoth, filterSettings, true));
+        }
+
         private FilterSettings GetMultipleValueFieldFilterSettings()
         {
             IdItemFilterItemProperties getIdFilter(IEnumerable<DatabaseObject> items)

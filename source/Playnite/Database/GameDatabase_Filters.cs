@@ -3,6 +3,7 @@ using Playnite.ViewModels;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Playnite.Common;
 
 namespace Playnite.Database
@@ -31,7 +32,39 @@ namespace Playnite.Database
 
         public bool GetGameMatchesFilter(Game game, FilterSettings filterSettings, bool useFuzzyNameMatch)
         {
-            return new FilterMatcher(filterSettings, useFuzzyNameMatch).Match(game);
+            if (filterSettings == null)
+            {
+                return new FilterMatcher(filterSettings, useFuzzyNameMatch).Match(game);
+            }
+
+            // FilterMatcher reads the settings live, so a matcher cached per settings instance
+            // stays valid when those settings are mutated in place.
+            return filterMatcherCache.GetValue(filterSettings, s => new FilterMatcherCache(s)).Get(useFuzzyNameMatch).Match(game);
+        }
+
+        // Weak keys: SDK overloads create a fresh FilterSettings per call, those must not be kept alive.
+        private readonly ConditionalWeakTable<FilterSettings, FilterMatcherCache> filterMatcherCache = new ConditionalWeakTable<FilterSettings, FilterMatcherCache>();
+
+        private class FilterMatcherCache
+        {
+            private readonly FilterSettings filterSettings;
+            private volatile FilterMatcher nonFuzzy;
+            private volatile FilterMatcher fuzzy;
+
+            public FilterMatcherCache(FilterSettings filterSettings)
+            {
+                this.filterSettings = filterSettings;
+            }
+
+            public FilterMatcher Get(bool useFuzzyNameMatch)
+            {
+                if (useFuzzyNameMatch)
+                {
+                    return fuzzy ?? (fuzzy = new FilterMatcher(filterSettings, true));
+                }
+
+                return nonFuzzy ?? (nonFuzzy = new FilterMatcher(filterSettings, false));
+            }
         }
 
         public IEnumerable<Game> GetFilteredGames(FilterSettings filterSettings, bool useFuzzyNameMatch)
@@ -223,7 +256,7 @@ namespace Playnite.Database
             return game.Version?.Contains(filterSettings.Version, StringComparison.OrdinalIgnoreCase) == true;
         }
 
-        private bool MatchCompletionStatus(Game game) => IsFilterMatchingSingle(filterSettings.CompletionStatuses, game.CompletionStatusId, game.CompletionStatus);
+        private bool MatchCompletionStatus(Game game) => IsFilterMatchingSingle(filterSettings.CompletionStatuses, game.CompletionStatusId, game, g => g.CompletionStatus);
 
         private bool MatchLastActivity(Game game) => MatchEnumField(filterSettings.LastActivity, (int)game.LastActivitySegment);
 
@@ -239,27 +272,27 @@ namespace Playnite.Database
 
         private bool MatchCriticScore(Game game) => IsScoreFilterMatching(filterSettings.CriticScore, game.CriticScoreGroup);
 
-        private bool MatchSeries(Game game) => IsFilterMatchingList(filterSettings.Series, game.SeriesIds, game.Series);
+        private bool MatchSeries(Game game) => IsFilterMatchingList(filterSettings.Series, game.SeriesIds, game, g => g.Series);
 
-        private bool MatchRegions(Game game) => IsFilterMatchingList(filterSettings.Region, game.RegionIds, game.Regions);
+        private bool MatchRegions(Game game) => IsFilterMatchingList(filterSettings.Region, game.RegionIds, game, g => g.Regions);
 
-        private bool MatchSource(Game game) => IsFilterMatchingSingle(filterSettings.Source, game.SourceId, game.Source);
+        private bool MatchSource(Game game) => IsFilterMatchingSingle(filterSettings.Source, game.SourceId, game, g => g.Source);
 
-        private bool MatchAgeRatings(Game game) => IsFilterMatchingList(filterSettings.AgeRating, game.AgeRatingIds, game.AgeRatings);
+        private bool MatchAgeRatings(Game game) => IsFilterMatchingList(filterSettings.AgeRating, game.AgeRatingIds, game, g => g.AgeRatings);
 
-        private bool MatchGenres(Game game) => IsFilterMatchingList(filterSettings.Genre, game.GenreIds, game.Genres);
+        private bool MatchGenres(Game game) => IsFilterMatchingList(filterSettings.Genre, game.GenreIds, game, g => g.Genres);
 
-        private bool MatchPlatforms(Game game) => IsFilterMatchingList(filterSettings.Platform, game.PlatformIds, game.Platforms);
+        private bool MatchPlatforms(Game game) => IsFilterMatchingList(filterSettings.Platform, game.PlatformIds, game, g => g.Platforms);
 
-        private bool MatchPublishers(Game game) => IsFilterMatchingList(filterSettings.Publisher, game.PublisherIds, game.Publishers);
+        private bool MatchPublishers(Game game) => IsFilterMatchingList(filterSettings.Publisher, game.PublisherIds, game, g => g.Publishers);
 
-        private bool MatchDevelopers(Game game) => IsFilterMatchingList(filterSettings.Developer, game.DeveloperIds, game.Developers);
+        private bool MatchDevelopers(Game game) => IsFilterMatchingList(filterSettings.Developer, game.DeveloperIds, game, g => g.Developers);
 
-        private bool MatchCategories(Game game) => IsFilterMatchingList(filterSettings.Category, game.CategoryIds, game.Categories);
+        private bool MatchCategories(Game game) => IsFilterMatchingList(filterSettings.Category, game.CategoryIds, game, g => g.Categories);
 
-        private bool MatchTags(Game game) => IsFilterMatchingList(filterSettings.Tag, game.TagIds, game.Tags);
+        private bool MatchTags(Game game) => IsFilterMatchingList(filterSettings.Tag, game.TagIds, game, g => g.Tags);
 
-        private bool MatchFeatures(Game game) => IsFilterMatchingList(filterSettings.Feature, game.FeatureIds, game.Features);
+        private bool MatchFeatures(Game game) => IsFilterMatchingList(filterSettings.Feature, game.FeatureIds, game, g => g.Features);
 
         private static bool MatchEnumField(EnumFilterItemProperties enumFilter, int enumFieldValue)
         {
@@ -274,9 +307,10 @@ namespace Playnite.Database
         /// </summary>
         /// <param name="filter"></param>
         /// <param name="idData"></param>
-        /// <param name="objectData"></param>
+        /// <param name="game"></param>
+        /// <param name="objectSelector">Resolves the related object, only invoked for text filters</param>
         /// <returns></returns>
-        private static bool IsFilterMatchingSingle(IdItemFilterItemProperties filter, Guid idData, DatabaseObject objectData)
+        private static bool IsFilterMatchingSingle(IdItemFilterItemProperties filter, Guid idData, Game game, Func<Game, DatabaseObject> objectSelector)
         {
             if (filter == null || !filter.IsSet)
             {
@@ -285,6 +319,8 @@ namespace Playnite.Database
 
             if (!filter.Text.IsNullOrEmpty())
             {
+                // Resolve related object only when text matching actually needs it
+                var objectData = objectSelector(game);
                 if (objectData == null)
                 {
                     return false;
@@ -312,9 +348,10 @@ namespace Playnite.Database
         /// </summary>
         /// <param name="filter"></param>
         /// <param name="gamePropertyIds"></param>
-        /// <param name="gamePropertyObjects"></param>
+        /// <param name="game"></param>
+        /// <param name="objectsSelector">Resolves the related objects, only invoked for text filters</param>
         /// <returns></returns>
-        private bool IsFilterMatchingList(IdItemFilterItemProperties filter, List<Guid> gamePropertyIds, IReadOnlyCollection<DatabaseObject> gamePropertyObjects)
+        private bool IsFilterMatchingList(IdItemFilterItemProperties filter, List<Guid> gamePropertyIds, Game game, Func<Game, IReadOnlyCollection<DatabaseObject>> objectsSelector)
         {
             if (filter == null || !filter.IsSet)
             {
@@ -323,6 +360,8 @@ namespace Playnite.Database
 
             if (!filter.Text.IsNullOrEmpty())
             {
+                // Resolve related objects only when text matching actually needs them
+                var gamePropertyObjects = objectsSelector(game);
                 if (gamePropertyObjects == null)
                 {
                     return false;

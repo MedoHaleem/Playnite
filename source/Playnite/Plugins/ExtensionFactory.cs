@@ -513,6 +513,36 @@ namespace Playnite.Plugins
             }
         }
 
+        private void InvokeScript(PlayniteScript script, string eventName, Action callback, long thresholdMs = CallbackWarnThresholdMs)
+        {
+            try
+            {
+                using (new SlowCallbackTimer($"Slow add-on callback: {script.Name} script ({eventName})", thresholdMs))
+                {
+                    callback();
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, $"Failed to execute {eventName} method from {script.Name} script.");
+            }
+        }
+
+        private void InvokePlugin(LoadedPlugin plugin, string eventName, Action callback, long thresholdMs = CallbackWarnThresholdMs)
+        {
+            try
+            {
+                using (new SlowCallbackTimer($"Slow add-on callback: {plugin.Description.Name} add-on ({eventName})", thresholdMs))
+                {
+                    callback();
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, $"Failed to execute {eventName} method from {plugin.Description.Name} plugin.");
+            }
+        }
+
         private void Controllers_Uninstalled(object sender, GameUninstalledEventArgs args)
         {
             if (args.Source?.Game == null)
@@ -524,32 +554,12 @@ namespace Playnite.Plugins
             var callbackArgs = new SDK.Events.OnGameUninstalledEventArgs { Game = args.Source.Game };
             foreach (var script in Scripts)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameUninstalled", CallbackWarnThresholdMs))
-                    {
-                        script.OnGameUninstalled(callbackArgs);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameUninstalled method from {script.Name} script.");
-                }
+                InvokeScript(script, nameof(script.OnGameUninstalled), () => script.OnGameUninstalled(callbackArgs));
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameUninstalled", CallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnGameUninstalled(callbackArgs);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameUninstalled method from {plugin.Description.Name} plugin.");
-                }
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnGameUninstalled), () => plugin.Plugin.OnGameUninstalled(callbackArgs));
             }
         }
 
@@ -573,32 +583,12 @@ namespace Playnite.Plugins
 
             foreach (var script in Scripts)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameStopped", CallbackWarnThresholdMs))
-                    {
-                        script.OnGameStopped(callbackArgs);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStopped method from {script.Name} script.");
-                }
+                InvokeScript(script, nameof(script.OnGameStopped), () => script.OnGameStopped(callbackArgs));
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameStopped", CallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnGameStopped(callbackArgs);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStopped method from {plugin.Description.Name} plugin.");
-                }
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnGameStopped), () => plugin.Plugin.OnGameStopped(callbackArgs));
             }
         }
 
@@ -606,32 +596,12 @@ namespace Playnite.Plugins
         {
             foreach (var script in Scripts)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameStartupCancelled", CallbackWarnThresholdMs))
-                    {
-                        script.OnGameStartupCancelled(args);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStartupCancelled method from {script.Name} script.");
-                }
+                InvokeScript(script, nameof(script.OnGameStartupCancelled), () => script.OnGameStartupCancelled(args));
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameStartupCancelled", CallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnGameStartupCancelled(args);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStartupCancelled method from {plugin.Description.Name} plugin.");
-                }
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnGameStartupCancelled), () => plugin.Plugin.OnGameStartupCancelled(args));
             }
         }
 
@@ -639,39 +609,19 @@ namespace Playnite.Plugins
         {
             foreach (var script in Scripts)
             {
-                try
+                InvokeScript(script, nameof(script.OnGameStarting), () => script.OnGameStarting(args));
+                if (args.CancelStartup)
                 {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameStarting", CallbackWarnThresholdMs))
-                    {
-                        script.OnGameStarting(args);
-                    }
-                    if (args.CancelStartup)
-                    {
-                        return;
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStarting method from {script.Name} script.");
+                    return;
                 }
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnGameStarting), () => plugin.Plugin.OnGameStarting(args));
+                if (args.CancelStartup)
                 {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameStarting", CallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnGameStarting(args);
-                    }
-                    if (args.CancelStartup)
-                    {
-                        return;
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStarting method from {plugin.Description.Name} plugin.");
+                    return;
                 }
             }
         }
@@ -694,32 +644,12 @@ namespace Playnite.Plugins
 
             foreach (var script in Scripts)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameStarted", CallbackWarnThresholdMs))
-                    {
-                        script.OnGameStarted(callbackArgs);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStarted method from {script.Name} script.");
-                }
+                InvokeScript(script, nameof(script.OnGameStarted), () => script.OnGameStarted(callbackArgs));
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameStarted", CallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnGameStarted(callbackArgs);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameStarted method from {plugin.Description.Name} plugin.");
-                }
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnGameStarted), () => plugin.Plugin.OnGameStarted(callbackArgs));
             }
         }
 
@@ -734,32 +664,12 @@ namespace Playnite.Plugins
             var callbackArgs = new SDK.Events.OnGameInstalledEventArgs { Game = database.Games[args.Source.Game.Id] };
             foreach (var script in Scripts)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameInstalled", CallbackWarnThresholdMs))
-                    {
-                        script.OnGameInstalled(callbackArgs);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameInstalled method from {script.Name} script.");
-                }
+                InvokeScript(script, nameof(script.OnGameInstalled), () => script.OnGameInstalled(callbackArgs));
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameInstalled", CallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnGameInstalled(callbackArgs);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameInstalled method from {plugin.Description.Name} plugin.");
-                }
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnGameInstalled), () => plugin.Plugin.OnGameInstalled(callbackArgs));
             }
         }
 
@@ -774,32 +684,12 @@ namespace Playnite.Plugins
             var callbackArgs = new SDK.Events.OnGameInstallationCancelledEventArgs { Game = database.Games[args.Source.Game.Id] };
             foreach (var script in Scripts)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameInstallationCancelled", CallbackWarnThresholdMs))
-                    {
-                        script.OnGameInstallationCancelled(callbackArgs);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameInstallationCancelled method from {script.Name} script.");
-                }
+                InvokeScript(script, nameof(script.OnGameInstallationCancelled), () => script.OnGameInstallationCancelled(callbackArgs));
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameInstallationCancelled", CallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnGameInstallationCancelled(callbackArgs);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameInstallationCancelled method from {plugin.Description.Name} plugin.");
-                }
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnGameInstallationCancelled), () => plugin.Plugin.OnGameInstallationCancelled(callbackArgs));
             }
         }
 
@@ -808,32 +698,12 @@ namespace Playnite.Plugins
             var args = new SDK.Events.OnGameSelectedEventArgs(oldValue, newValue);
             foreach (var script in Scripts)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnGameSelected", GameSelectedCallbackWarnThresholdMs))
-                    {
-                        script.OnGameSelected(args);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameSelected method from {script.Name} script.");
-                }
+                InvokeScript(script, nameof(script.OnGameSelected), () => script.OnGameSelected(args), GameSelectedCallbackWarnThresholdMs);
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnGameSelected", GameSelectedCallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnGameSelected(args);
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnGameSelected method from {plugin.Description.Name} plugin.");
-                }
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnGameSelected), () => plugin.Plugin.OnGameSelected(args), GameSelectedCallbackWarnThresholdMs);
             }
         }
 
@@ -841,32 +711,12 @@ namespace Playnite.Plugins
         {
             foreach (var script in Scripts)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnApplicationStarted", CallbackWarnThresholdMs))
-                    {
-                        script.OnApplicationStarted();
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnApplicationStarted method from {script.Name} script.");
-                }
+                InvokeScript(script, nameof(script.OnApplicationStarted), () => script.OnApplicationStarted());
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnApplicationStarted", CallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnApplicationStarted(new SDK.Events.OnApplicationStartedEventArgs());
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnApplicationStarted method from {plugin.Description.Name} plugin.");
-                }
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnApplicationStarted), () => plugin.Plugin.OnApplicationStarted(new SDK.Events.OnApplicationStartedEventArgs()));
             }
         }
 
@@ -874,32 +724,12 @@ namespace Playnite.Plugins
         {
             foreach (var script in Scripts)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnApplicationStopped", CallbackWarnThresholdMs))
-                    {
-                        script.OnApplicationStopped();
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnApplicationStopped method from {script.Name} script.");
-                }
+                InvokeScript(script, nameof(script.OnApplicationStopped), () => script.OnApplicationStopped());
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnApplicationStopped", CallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnApplicationStopped(new SDK.Events.OnApplicationStoppedEventArgs());
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnApplicationStopped method from {plugin.Description.Name} plugin.");
-                }
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnApplicationStopped), () => plugin.Plugin.OnApplicationStopped(new SDK.Events.OnApplicationStoppedEventArgs()));
             }
         }
 
@@ -907,32 +737,12 @@ namespace Playnite.Plugins
         {
             foreach (var script in Scripts)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{script.Name} script", "OnLibraryUpdated", CallbackWarnThresholdMs))
-                    {
-                        script.OnLibraryUpdated();
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnLibraryUpdated method from {script.Name} script.");
-                }
+                InvokeScript(script, nameof(script.OnLibraryUpdated), () => script.OnLibraryUpdated());
             }
 
             foreach (var plugin in Plugins.Values)
             {
-                try
-                {
-                    using (new SlowCallbackTimer($"{plugin.Description.Name} plugin", "OnLibraryUpdated", CallbackWarnThresholdMs))
-                    {
-                        plugin.Plugin.OnLibraryUpdated(new SDK.Events.OnLibraryUpdatedEventArgs());
-                    }
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to execute OnLibraryUpdated method from {plugin.Description.Name} plugin.");
-                }
+                InvokePlugin(plugin, nameof(plugin.Plugin.OnLibraryUpdated), () => plugin.Plugin.OnLibraryUpdated(new SDK.Events.OnLibraryUpdatedEventArgs()));
             }
         }
 

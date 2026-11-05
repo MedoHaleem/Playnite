@@ -28,20 +28,18 @@ namespace Playnite.Common
     }
 
     /// <summary>
-    /// Times a single add-on/script callback and logs a warning if it takes longer than the threshold.
+    /// Times an operation and logs a warning if it takes longer than the threshold.
     /// </summary>
     public class SlowCallbackTimer : IDisposable
     {
         private static ILogger logger = LogManager.GetLogger();
-        private readonly string sourceName;
-        private readonly string eventName;
+        private readonly string description;
         private readonly long thresholdMs;
         private readonly Stopwatch watch;
 
-        public SlowCallbackTimer(string sourceName, string eventName, long thresholdMs)
+        public SlowCallbackTimer(string description, long thresholdMs)
         {
-            this.sourceName = sourceName;
-            this.eventName = eventName;
+            this.description = description;
             this.thresholdMs = thresholdMs;
             watch = Stopwatch.StartNew();
         }
@@ -52,7 +50,7 @@ namespace Playnite.Common
             var elapsed = watch.ElapsedMilliseconds;
             if (elapsed > thresholdMs)
             {
-                logger.Warn($"Slow add-on callback: {sourceName} took {elapsed} ms to handle {eventName} (threshold {thresholdMs} ms).");
+                logger.Warn($"{description} took {elapsed} ms (threshold {thresholdMs} ms).");
             }
         }
     }

@@ -243,6 +243,7 @@ namespace Playnite.Controls
         {
             var control = (FadeImage)obj;
             control.newSource = args.NewValue;
+            Interlocked.Increment(ref control.loadRequestVersion);
 
             if (control.SourceUpdateDelay > 0)
             {
@@ -270,13 +271,12 @@ namespace Playnite.Controls
             BitmapSource image = null;
             var requestedSource = newSource;
             var requestVersion = Interlocked.Increment(ref loadRequestVersion);
-            currentSource = requestedSource;
             if (requestedSource != null)
             {
                 image = await Task.Factory.StartNew(() =>
                 {
                     // A newer source was requested before decoding started, skip decoding entirely.
-                    if (Volatile.Read(ref loadRequestVersion) != requestVersion)
+                    if (Volatile.Read(ref loadRequestVersion) != requestVersion || !Equals(requestedSource, newSource))
                     {
                         return null;
                     }
@@ -296,11 +296,13 @@ namespace Playnite.Controls
                 });
 
                 // A newer source was requested while decoding, drop this result.
-                if (Volatile.Read(ref loadRequestVersion) != requestVersion)
+                if (Volatile.Read(ref loadRequestVersion) != requestVersion || !Equals(requestedSource, newSource))
                 {
                     return;
                 }
             }
+
+            currentSource = requestedSource;
 
             if (blurEnabled)
             {

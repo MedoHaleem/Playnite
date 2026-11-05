@@ -433,7 +433,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Platform, e,
-                (a, b) => a.PlatformIds?.Any() == true && b.Overlaps(a.PlatformIds),
+                a => a.PlatformIds,
                 nameof(Game.Platforms));
         }
 
@@ -441,7 +441,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Genre, e,
-                (a, b) => a.GenreIds?.Any() == true && b.Overlaps(a.GenreIds),
+                a => a.GenreIds,
                 nameof(Game.Genres));
         }
 
@@ -449,7 +449,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Tag, e,
-                (a, b) => a.TagIds?.Any() == true && b.Overlaps(a.TagIds),
+                a => a.TagIds,
                 nameof(Game.Tags));
         }
 
@@ -464,7 +464,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Series, e,
-                (a, b) => a.SeriesIds?.Any() == true && b.Overlaps(a.SeriesIds),
+                a => a.SeriesIds,
                 nameof(Game.Series));
         }
 
@@ -472,7 +472,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Region, e,
-                (a, b) => a.RegionIds?.Any() == true && b.Overlaps(a.RegionIds),
+                a => a.RegionIds,
                 nameof(Game.Regions));
         }
 
@@ -480,12 +480,12 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Developer, e,
-                (a, b) => a.DeveloperIds?.Any() == true && b.Overlaps(a.DeveloperIds),
+                a => a.DeveloperIds,
                 nameof(Game.Developers));
 
             DoGroupDbObjectsUpdate(
                 GroupableField.Publisher, e,
-                (a, b) => a.PublisherIds?.Any() == true && b.Overlaps(a.PublisherIds),
+                a => a.PublisherIds,
                 nameof(Game.Publishers));
         }
 
@@ -493,7 +493,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.AgeRating, e,
-                (a, b) => a.AgeRatingIds?.Any() == true && b.Overlaps(a.AgeRatingIds),
+                a => a.AgeRatingIds,
                 nameof(Game.AgeRatings));
         }
 
@@ -501,7 +501,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Category, e,
-                (a, b) => a.CategoryIds?.Any() == true && b.Overlaps(a.CategoryIds),
+                a => a.CategoryIds,
                 nameof(Game.Categories));
         }
 
@@ -509,7 +509,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Feature, e,
-                (a, b) => a.FeatureIds?.Any() == true && b.Overlaps(a.FeatureIds),
+                a => a.FeatureIds,
                 nameof(Game.Features));
         }
 
@@ -518,6 +518,23 @@ namespace Playnite.DesktopApp
             DoGroupDbObjectsUpdate(
                GroupableField.CompletionStatus, e,
                (a, b) => a.CompletionStatusId != Guid.Empty && b.Contains(a.CompletionStatusId));
+        }
+
+        private void DoGroupDbObjectsUpdate<TItem>(
+            GroupableField order,
+            ItemUpdatedEventArgs<TItem> updatedItems,
+            Func<GamesCollectionViewEntry, List<Guid>> getIds,
+            string extraPropNotify = null) where TItem : DatabaseObject
+        {
+            DoGroupDbObjectsUpdate(
+                order,
+                updatedItems,
+                (a, b) =>
+                {
+                    var ids = getIds(a);
+                    return ids?.Count > 0 && b.Overlaps(ids);
+                },
+                extraPropNotify);
         }
 
         private void DoGroupDbObjectsUpdate<TItem>(

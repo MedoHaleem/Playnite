@@ -309,68 +309,71 @@ namespace Playnite.Database
 
         private void LoadUsedItems()
         {
-            foreach (var game in Games)
+            var platforms = new HashSet<Guid>();
+            var genres = new HashSet<Guid>();
+            var developers = new HashSet<Guid>();
+            var publishers = new HashSet<Guid>();
+            var tags = new HashSet<Guid>();
+            var categories = new HashSet<Guid>();
+            var series = new HashSet<Guid>();
+            var ageRatings = new HashSet<Guid>();
+            var regions = new HashSet<Guid>();
+            var sources = new HashSet<Guid>();
+            var features = new HashSet<Guid>();
+            var completionStatuses = new HashSet<Guid>();
+
+            void addValid(HashSet<Guid> target, List<Guid> ids, Func<Guid, bool> exists)
             {
-                if (game.PlatformIds.HasItems())
+                if (!ids.HasItems())
                 {
-                    UsedPlatforms.AddMissing(game.PlatformIds.Where(a => Platforms.ContainsItem(a)));
+                    return;
                 }
 
-                if (game.GenreIds.HasItems())
+                foreach (var id in ids)
                 {
-                    UsedGenres.AddMissing(game.GenreIds.Where(a => Genres.ContainsItem(a)));
-                }
-
-                if (game.DeveloperIds.HasItems())
-                {
-                    UsedDevelopers.AddMissing(game.DeveloperIds.Where(a => Companies.ContainsItem(a)));
-                }
-
-                if (game.PublisherIds.HasItems())
-                {
-                    UsedPublishers.AddMissing(game.PublisherIds.Where(a => Companies.ContainsItem(a)));
-                }
-
-                if (game.TagIds.HasItems())
-                {
-                    UsedTags.AddMissing(game.TagIds.Where(a => Tags.ContainsItem(a)));
-                }
-
-                if (game.CategoryIds.HasItems())
-                {
-                    UsedCategories.AddMissing(game.CategoryIds.Where(a => Categories.ContainsItem(a)));
-                }
-
-                if (game.SeriesIds.HasItems())
-                {
-                    UsedSeries.AddMissing(game.SeriesIds.Where(a => Series.ContainsItem(a)));
-                }
-
-                if (game.AgeRatingIds.HasItems())
-                {
-                    UsedAgeRatings.AddMissing(game.AgeRatingIds.Where(a => AgeRatings.ContainsItem(a)));
-                }
-
-                if (game.RegionIds.HasItems())
-                {
-                    UsedRegions.AddMissing(game.RegionIds.Where(a => Regions.ContainsItem(a)));
-                }
-
-                if (game.SourceId != Guid.Empty && Sources.ContainsItem(game.SourceId))
-                {
-                    UsedSources.AddMissing(game.SourceId);
-                }
-
-                if (game.FeatureIds.HasItems())
-                {
-                    UsedFeastures.AddMissing(game.FeatureIds.Where(a => Features.ContainsItem(a)));
-                }
-
-                if (game.CompletionStatusId != Guid.Empty && CompletionStatuses.ContainsItem(game.CompletionStatusId))
-                {
-                    UsedCompletionStatuses.AddMissing(game.CompletionStatusId);
+                    if (!target.Contains(id) && exists(id))
+                    {
+                        target.Add(id);
+                    }
                 }
             }
+
+            foreach (var game in Games)
+            {
+                addValid(platforms, game.PlatformIds, Platforms.ContainsItem);
+                addValid(genres, game.GenreIds, Genres.ContainsItem);
+                addValid(developers, game.DeveloperIds, Companies.ContainsItem);
+                addValid(publishers, game.PublisherIds, Companies.ContainsItem);
+                addValid(tags, game.TagIds, Tags.ContainsItem);
+                addValid(categories, game.CategoryIds, Categories.ContainsItem);
+                addValid(series, game.SeriesIds, Series.ContainsItem);
+                addValid(ageRatings, game.AgeRatingIds, AgeRatings.ContainsItem);
+                addValid(regions, game.RegionIds, Regions.ContainsItem);
+                addValid(features, game.FeatureIds, Features.ContainsItem);
+
+                if (game.SourceId != Guid.Empty && !sources.Contains(game.SourceId) && Sources.ContainsItem(game.SourceId))
+                {
+                    sources.Add(game.SourceId);
+                }
+
+                if (game.CompletionStatusId != Guid.Empty && !completionStatuses.Contains(game.CompletionStatusId) && CompletionStatuses.ContainsItem(game.CompletionStatusId))
+                {
+                    completionStatuses.Add(game.CompletionStatusId);
+                }
+            }
+
+            UsedPlatforms.AddMissing(platforms);
+            UsedGenres.AddMissing(genres);
+            UsedDevelopers.AddMissing(developers);
+            UsedPublishers.AddMissing(publishers);
+            UsedTags.AddMissing(tags);
+            UsedCategories.AddMissing(categories);
+            UsedSeries.AddMissing(series);
+            UsedAgeRatings.AddMissing(ageRatings);
+            UsedRegions.AddMissing(regions);
+            UsedSources.AddMissing(sources);
+            UsedFeastures.AddMissing(features);
+            UsedCompletionStatuses.AddMissing(completionStatuses);
         }
 
         #endregion Intialization

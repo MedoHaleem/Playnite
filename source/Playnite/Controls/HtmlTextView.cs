@@ -1,5 +1,6 @@
-﻿using Playnite.Extensions.Markup;
+using Playnite.Extensions.Markup;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
@@ -15,6 +16,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using TheArtOfDev.HtmlRenderer.WPF;
 using Playnite.SDK;
 
@@ -60,6 +62,8 @@ namespace Playnite.Controls
         internal string templateContent = string.Empty;
         private readonly HtmlPanel htmlPanel;
         private readonly Button moreButton;
+        private bool updateTextContentPending = false;
+        private static readonly ConcurrentDictionary<string, string> templateFileCache = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public static Func<Button> CreateMoreButton { get; set; }
 
         public string TemplatePath
@@ -91,12 +95,16 @@ namespace Playnite.Controls
                 {
                     obj.templateContent = string.Empty;
                 }
-                else if (File.Exists(path))
+                else
                 {
-                    obj.templateContent = File.ReadAllText(path);
+                    var content = GetTemplateFileContent(path);
+                    if (content != null)
+                    {
+                        obj.templateContent = content;
+                    }
                 }
 
-                obj.UpdateTextContent();
+                obj.ScheduleUpdateTextContent();
             }
         }
 
@@ -121,7 +129,7 @@ namespace Playnite.Controls
             var obj = sender as HtmlTextView;
             if (e.NewValue is double size)
             {
-                obj.UpdateTextContent();
+                obj.ScheduleUpdateTextContent();
             }
         }
 
@@ -144,7 +152,7 @@ namespace Playnite.Controls
         private static void OnHtmlFontFamilyChange(DependencyObject sender, DependencyPropertyChangedEventArgs e)
         {
             var obj = sender as HtmlTextView;
-            obj.UpdateTextContent();
+            obj.ScheduleUpdateTextContent();
         }
 
         public Color LinkForeground
@@ -168,7 +176,7 @@ namespace Playnite.Controls
             var obj = sender as HtmlTextView;
             if (e.NewValue is Color color)
             {
-                obj.UpdateTextContent();
+                obj.ScheduleUpdateTextContent();
             }
         }
 
@@ -193,7 +201,7 @@ namespace Playnite.Controls
             var obj = sender as HtmlTextView;
             if (e.NewValue is Color color)
             {
-                obj.UpdateTextContent();
+                obj.ScheduleUpdateTextContent();
             }
         }
 
@@ -216,7 +224,7 @@ namespace Playnite.Controls
         private static void OnHtmlTextChange(DependencyObject sender, DependencyPropertyChangedEventArgs e)
         {
             var obj = sender as HtmlTextView;
-            obj.UpdateTextContent();
+            obj.ScheduleUpdateTextContent();
         }
 
         public bool PartialLoadEnabled
@@ -278,6 +286,49 @@ namespace Playnite.Controls
 
         public HorizontalAlignment HorizontalContentAlignment { get; set; }
         public static readonly DependencyProperty HorizontalContentAlignmentProperty = DependencyProperty.Register("HorizontalContentAlignment", typeof(HorizontalAlignment), typeof(HtmlTextView));
+
+        private static string GetTemplateFileContent(string path)
+        {
+            string fullPath;
+            try
+            {
+                fullPath = System.IO.Path.GetFullPath(path);
+            }
+            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException || e is System.Security.SecurityException)
+            {
+                return null;
+            }
+
+            if (templateFileCache.TryGetValue(fullPath, out var cached))
+            {
+                return cached;
+            }
+
+            if (!File.Exists(fullPath))
+            {
+                return null;
+            }
+
+            var content = File.ReadAllText(fullPath);
+            templateFileCache[fullPath] = content;
+            return content;
+        }
+
+        // Coalesces bursts of property changes (e.g. several styling bindings applied at once) into a single render.
+        internal void ScheduleUpdateTextContent()
+        {
+            if (updateTextContentPending)
+            {
+                return;
+            }
+
+            updateTextContentPending = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                updateTextContentPending = false;
+                UpdateTextContent();
+            }));
+        }
 
         internal void UpdateTextContent()
         {

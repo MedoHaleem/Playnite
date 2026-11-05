@@ -70,6 +70,10 @@ namespace Playnite.DesktopApp
         };
 
         private GamesViewType? viewType = null;
+        // Game ID -> all view entries of that game (one per group under ListGrouped).
+        // Maintained by hand at every Items mutation site; CollectionChanged can't be used
+        // because Items.AddRange only raises Reset.
+        private readonly Dictionary<Guid, List<GamesCollectionViewEntry>> entryIndex = new Dictionary<Guid, List<GamesCollectionViewEntry>>();
         public GamesViewType? ViewType
         {
             get => viewType;
@@ -134,6 +138,7 @@ namespace Playnite.DesktopApp
                 }
             }
 
+            entryIndex.Clear();
             base.Dispose();
         }
 
@@ -385,7 +390,28 @@ namespace Playnite.DesktopApp
                     break;
             }
 
+            RebuildEntryIndex();
             this.viewType = viewType;
+        }
+
+        private void IndexAdd(GamesCollectionViewEntry entry)
+        {
+            if (!entryIndex.TryGetValue(entry.Game.Id, out var entries))
+            {
+                entries = new List<GamesCollectionViewEntry>();
+                entryIndex.Add(entry.Game.Id, entries);
+            }
+
+            entries.Add(entry);
+        }
+
+        private void RebuildEntryIndex()
+        {
+            entryIndex.Clear();
+            foreach (var entry in Items)
+            {
+                IndexAdd(entry);
+            }
         }
 
         private void ClearItems()
@@ -399,13 +425,15 @@ namespace Playnite.DesktopApp
 
                 Items.Clear();
             }
+
+            entryIndex.Clear();
         }
 
         private void Database_PlatformUpdated(object sender, ItemUpdatedEventArgs<Platform> e)
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Platform, e,
-                (a, b) => a.PlatformIds?.Any() == true && b.Intersect(a.PlatformIds).Any(),
+                (a, b) => a.PlatformIds?.Any() == true && b.Overlaps(a.PlatformIds),
                 nameof(Game.Platforms));
         }
 
@@ -413,7 +441,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Genre, e,
-                (a, b) => a.GenreIds?.Any() == true && b.Intersect(a.GenreIds).Any(),
+                (a, b) => a.GenreIds?.Any() == true && b.Overlaps(a.GenreIds),
                 nameof(Game.Genres));
         }
 
@@ -421,7 +449,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Tag, e,
-                (a, b) => a.TagIds?.Any() == true && b.Intersect(a.TagIds).Any(),
+                (a, b) => a.TagIds?.Any() == true && b.Overlaps(a.TagIds),
                 nameof(Game.Tags));
         }
 
@@ -436,7 +464,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Series, e,
-                (a, b) => a.SeriesIds?.Any() == true && b.Intersect(a.SeriesIds).Any(),
+                (a, b) => a.SeriesIds?.Any() == true && b.Overlaps(a.SeriesIds),
                 nameof(Game.Series));
         }
 
@@ -444,7 +472,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Region, e,
-                (a, b) => a.RegionIds?.Any() == true && b.Intersect(a.RegionIds).Any(),
+                (a, b) => a.RegionIds?.Any() == true && b.Overlaps(a.RegionIds),
                 nameof(Game.Regions));
         }
 
@@ -452,12 +480,12 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Developer, e,
-                (a, b) => a.DeveloperIds?.Any() == true && b.Intersect(a.DeveloperIds).Any(),
+                (a, b) => a.DeveloperIds?.Any() == true && b.Overlaps(a.DeveloperIds),
                 nameof(Game.Developers));
 
             DoGroupDbObjectsUpdate(
                 GroupableField.Publisher, e,
-                (a, b) => a.PublisherIds?.Any() == true && b.Intersect(a.PublisherIds).Any(),
+                (a, b) => a.PublisherIds?.Any() == true && b.Overlaps(a.PublisherIds),
                 nameof(Game.Publishers));
         }
 
@@ -465,7 +493,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.AgeRating, e,
-                (a, b) => a.AgeRatingIds?.Any() == true && b.Intersect(a.AgeRatingIds).Any(),
+                (a, b) => a.AgeRatingIds?.Any() == true && b.Overlaps(a.AgeRatingIds),
                 nameof(Game.AgeRatings));
         }
 
@@ -473,7 +501,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Category, e,
-                (a, b) => a.CategoryIds?.Any() == true && b.Intersect(a.CategoryIds).Any(),
+                (a, b) => a.CategoryIds?.Any() == true && b.Overlaps(a.CategoryIds),
                 nameof(Game.Categories));
         }
 
@@ -481,7 +509,7 @@ namespace Playnite.DesktopApp
         {
             DoGroupDbObjectsUpdate(
                 GroupableField.Feature, e,
-                (a, b) => a.FeatureIds?.Any() == true && b.Intersect(a.FeatureIds).Any(),
+                (a, b) => a.FeatureIds?.Any() == true && b.Overlaps(a.FeatureIds),
                 nameof(Game.Features));
         }
 
@@ -495,10 +523,10 @@ namespace Playnite.DesktopApp
         private void DoGroupDbObjectsUpdate<TItem>(
             GroupableField order,
             ItemUpdatedEventArgs<TItem> updatedItems,
-            Func<GamesCollectionViewEntry, List<Guid>, bool> condition,
+            Func<GamesCollectionViewEntry, HashSet<Guid>, bool> condition,
             string extraPropNotify = null) where TItem : DatabaseObject
         {
-            var updatedIds = new List<Guid>(updatedItems.UpdatedItems.Select(a => a.NewData.Id));
+            var updatedIds = new HashSet<Guid>(updatedItems.UpdatedItems.Select(a => a.NewData.Id));
             var doUpdate = false;
             foreach (var item in Items.Where(a => condition(a, updatedIds)))
             {
@@ -575,8 +603,7 @@ namespace Playnite.DesktopApp
             var refreshList = new List<Game>();
             foreach (var update in args.UpdatedItems)
             {
-                var existingItem = Items.FirstOrDefault(a => a.Game.Id == update.NewData.Id);
-                if (existingItem != null)
+                if (entryIndex.TryGetValue(update.NewData.Id, out var existingItems) && existingItems.Count > 0)
                 {
                     if (GetRelevantDataDiffer(update.OldData, update.NewData))
                     {
@@ -584,16 +611,19 @@ namespace Playnite.DesktopApp
                     }
                     else
                     {
-                        // Forces CollectionView to re-sort items without full list refresh.
-                        try
+                        foreach (var existingItem in existingItems)
                         {
-                            Items.OnItemMoved(existingItem, 0, 0);
-                        }
-                        catch (Exception e)
-                        {
-                            // Another weird and rare "out of range" bug in System.Windows.Data.CollectionView.OnCollectionChanged.
-                            // No idea why it's happening.
-                            Logger.Error(e, "Items.OnItemMoved failed.");
+                            // Forces CollectionView to re-sort items without full list refresh.
+                            try
+                            {
+                                Items.OnItemMoved(existingItem, 0, 0);
+                            }
+                            catch (Exception e)
+                            {
+                                // Another weird and rare "out of range" bug in System.Windows.Data.CollectionView.OnCollectionChanged.
+                                // No idea why it's happening.
+                                Logger.Error(e, "Items.OnItemMoved failed.");
+                            }
                         }
                     }
                 }
@@ -613,14 +643,16 @@ namespace Playnite.DesktopApp
 
             if (args.RemovedItems.Count > 0)
             {
-                var removeIds = new HashSet<Guid>(args.RemovedItems.Select(a => a.Id));
-                var toRemove = Items.Where(a => removeIds.Contains(a.Id))?.ToList();
-                if (toRemove != null)
+                foreach (var removedGame in args.RemovedItems)
                 {
-                    foreach (var item in toRemove)
+                    if (entryIndex.TryGetValue(removedGame.Id, out var toRemove))
                     {
-                        item.Dispose();
-                        Items.Remove(item);
+                        entryIndex.Remove(removedGame.Id);
+                        foreach (var item in toRemove)
+                        {
+                            item.Dispose();
+                            Items.Remove(item);
+                        }
                     }
                 }
             }
@@ -668,6 +700,7 @@ namespace Playnite.DesktopApp
                 foreach (var item in addList)
                 {
                     Items.Add(item);
+                    IndexAdd(item);
                 }
             }
         }

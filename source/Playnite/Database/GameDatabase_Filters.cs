@@ -223,9 +223,12 @@ namespace Playnite.Database
                 return game.GetNameGroup() == filterSettings.Name[1];
             }
 
-            if (!useFuzzyNameMatch || filterSettings.Name[0] == '!')
+            // ! forces exact match and is not part of the searched text.
+            var forceExactMatch = filterSettings.Name[0] == '!';
+            if (!useFuzzyNameMatch || forceExactMatch)
             {
-                return game.Name.IndexOf(filterSettings.Name.Substring(1), StringComparison.OrdinalIgnoreCase) >= 0;
+                var searchText = forceExactMatch ? filterSettings.Name.Substring(1) : filterSettings.Name;
+                return game.Name.IndexOf(searchText, StringComparison.OrdinalIgnoreCase) >= 0;
             }
 
             return SearchViewModel.MatchTextFilter(filterSettings.Name, game.Name, true);

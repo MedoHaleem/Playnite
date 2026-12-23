@@ -268,6 +268,10 @@ namespace Playnite.Tests.Database
             AssertNameMatch("alpha", false, GameA);
             AssertNameMatch("alpha", true, GameA); //see if fuzzy filter matches exact strings too
             AssertNameMatch("!alpha", true, GameA); //! at the start of strings makes the matching exact instead of fuzzy
+            AssertNameMatch("ALPHA", false, GameA);
+            AssertNameMatch("!alpha", false, GameA); //! is not part of the searched text even if fuzzy matching is disabled
+            AssertNameMatch("xlpha", false); //first character has to match too
+            AssertNameMatch("x", false);
             AssertNameMatch("game alpga", true, GameA);
             AssertNameMatch("game alpga", false, expected: Array.Empty<Game>());
             AssertNameMatch("!game alpga", true, expected: Array.Empty<Game>());

@@ -29,6 +29,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using Playnite.Native;
 
 namespace Playnite.FullscreenApp.ViewModels
 {
@@ -934,7 +935,6 @@ namespace Playnite.FullscreenApp.ViewModels
             }
 
             var dpi = VisualTreeHelper.GetDpi(Window.Window);
-            Logger.Info($"Render screen: {screen.DeviceName}, {screen.Primary}, {screen.Bounds.Width}x{screen.Bounds.Height}, {dpi.DpiScaleX}x{dpi.DpiScaleY}dpi");
 
             if (App.CmdLine.FullscreenHeight > 0 && App.CmdLine.FullscreenWidth > 0)
             {
@@ -951,6 +951,19 @@ namespace Playnite.FullscreenApp.ViewModels
             {
                 var ratio = Sizes.GetAspectRatio(screen.Bounds);
                 ViewportWidth = ratio.GetWidth(ViewportHeight);
+                // We need to do DPI independent position and scale first here, then re-calculate window DPI later.
+                // This fixes issues when starting Playnite on display with DPI different than target display's.
+                User32.SetWindowPos(
+                    Window.Window.Handle,
+                    IntPtr.Zero,
+                    screen.Bounds.X,
+                    screen.Bounds.Y,
+                    screen.Bounds.Width,
+                    screen.Bounds.Height,
+                    SWP.NOZORDER | SWP.NOACTIVATE);
+
+                dpi = VisualTreeHelper.GetDpi(Window.Window);
+                Logger.Info($"Render screen: {screen.DeviceName}, {screen.Primary}, {screen.Bounds.Width}x{screen.Bounds.Height}, {dpi.DpiScaleX}x{dpi.DpiScaleY}dpi");
                 if (fullscreen)
                 {
                     WindowLeft = screen.Bounds.X / dpi.DpiScaleX;
@@ -960,10 +973,10 @@ namespace Playnite.FullscreenApp.ViewModels
                 }
                 else
                 {
-                    WindowWidth = screen.Bounds.Width / 1.5;
-                    WindowHeight = screen.Bounds.Height / 1.5;
-                    WindowLeft = screen.Bounds.X + ((screen.Bounds.Width - WindowWidth) / 2);
-                    WindowTop = screen.Bounds.Y + ((screen.Bounds.Height - WindowHeight) / 2);
+                    WindowWidth = screen.Bounds.Width * 0.7 / dpi.DpiScaleX;
+                    WindowHeight = screen.Bounds.Height * 0.7 / dpi.DpiScaleX;
+                    WindowLeft = (screen.Bounds.X / dpi.DpiScaleX) + ((screen.Bounds.Width / dpi.DpiScaleX - WindowWidth) / 2);
+                    WindowTop = (screen.Bounds.Y / dpi.DpiScaleY) + ((screen.Bounds.Height / dpi.DpiScaleY - WindowHeight) / 2);
                 }
             }
         }

@@ -3,6 +3,7 @@ using Playnite.Common;
 using Playnite.Controllers;
 using Playnite.Database;
 using Playnite.Plugins;
+using Playnite.SDK;
 using Playnite.SDK.Models;
 using Playnite.Tests.Database;
 using System;
@@ -11,6 +12,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
 using System.Threading;
+using System.Windows.Data;
 
 namespace Playnite.DesktopApp.Tests
 {
@@ -349,6 +351,53 @@ namespace Playnite.DesktopApp.Tests
             });
 
             CollectionAssert.AreEquivalent(entries, moved);
+        }
+
+        [TestCase(GroupableField.Category)]
+        [TestCase(GroupableField.Genre)]
+        [TestCase(GroupableField.Developer)]
+        [TestCase(GroupableField.Publisher)]
+        [TestCase(GroupableField.Tag)]
+        [TestCase(GroupableField.Feature)]
+        [TestCase(GroupableField.Platform)]
+        [TestCase(GroupableField.Series)]
+        [TestCase(GroupableField.AgeRating)]
+        [TestCase(GroupableField.Region)]
+        public void ShowSelectedGroupsOnlyHidesOtherGroups(GroupableField grouping)
+        {
+            var game = new Game("Game");
+            IdItemFilterItemProperties selectFirst<T>(IItemCollection<T> collection, Action<List<Guid>> assign) where T : DatabaseObject
+            {
+                var ids = new List<Guid> { collection.Add("Selected").Id, collection.Add("Other").Id };
+                assign(ids);
+                return new IdItemFilterItemProperties(ids[0]);
+            }
+
+            var filter = settings.FilterSettings;
+            filter.Category = selectFirst(database.Categories, ids => game.CategoryIds = ids);
+            filter.Genre = selectFirst(database.Genres, ids => game.GenreIds = ids);
+            filter.Developer = selectFirst(database.Companies, ids => game.DeveloperIds = ids);
+            filter.Publisher = selectFirst(database.Companies, ids => game.PublisherIds = ids);
+            filter.Tag = selectFirst(database.Tags, ids => game.TagIds = ids);
+            filter.Feature = selectFirst(database.Features, ids => game.FeatureIds = ids);
+            filter.Platform = selectFirst(database.Platforms, ids => game.PlatformIds = ids);
+            filter.Series = selectFirst(database.Series, ids => game.SeriesIds = ids);
+            filter.AgeRating = selectFirst(database.AgeRatings, ids => game.AgeRatingIds = ids);
+            filter.Region = selectFirst(database.Regions, ids => game.RegionIds = ids);
+            database.Games.Add(game);
+
+            CreateView(grouping);
+            List<string> groups() => view.CollectionView.Groups.Cast<CollectionViewGroup>().Select(a => a.Name.ToString()).ToList();
+            CollectionAssert.AreEqual(new[] { "Other", "Selected" }, groups());
+
+            filter.ShowSelectedGroupsOnly = true;
+            CollectionAssert.AreEqual(new[] { "Selected" }, groups());
+
+            settings.ViewSettings.SortingOrderDirection = SortOrderDirection.Descending;
+            CollectionAssert.AreEqual(new[] { "Selected" }, groups());
+
+            filter.ShowSelectedGroupsOnly = false;
+            CollectionAssert.AreEquivalent(new[] { "Other", "Selected" }, groups());
         }
     }
 }

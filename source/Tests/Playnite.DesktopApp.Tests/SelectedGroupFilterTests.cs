@@ -25,6 +25,21 @@ namespace Playnite.DesktopApp.Tests
         }
 
         [Test]
+        public void ShowsAllGroupsWhenOptionDisabled()
+        {
+            var selected = Guid.NewGuid();
+            var other = Guid.NewGuid();
+            var settings = new FilterSettings
+            {
+                ShowSelectedGroupsOnly = false,
+                Category = new IdItemFilterItemProperties(selected)
+            };
+
+            Assert.IsTrue(SelectedGroupFilter.IsEntryVisible(settings, GroupableField.Category, selected));
+            Assert.IsTrue(SelectedGroupFilter.IsEntryVisible(settings, GroupableField.Category, other));
+        }
+
+        [Test]
         public void ShowsAllGroupsWhenNoIdsSelected()
         {
             var settings = new FilterSettings

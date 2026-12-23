@@ -96,5 +96,14 @@ namespace Playnite.Tests.Database
             Assert.Throws<ArgumentNullException>(() => Add(string.Empty));
             Assert.Throws<NotSupportedException>(() => database.Games.Add(new MetadataNameProperty("Game")));
         }
+
+        [Test]
+        public void UnsupportedCollectionsThrowEvenIfNameExists()
+        {
+            database.Games.Add(new Game("Game"));
+            database.Emulators.Add(new Emulator("Emulator"));
+            Assert.Throws<NotSupportedException>(() => database.Games.Add(new MetadataNameProperty("Game")));
+            Assert.Throws<NotSupportedException>(() => database.Emulators.Add(new MetadataNameProperty("Emulator")));
+        }
     }
 }

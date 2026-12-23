@@ -182,6 +182,27 @@ namespace Playnite.DesktopApp.Tests
         }
 
         [Test]
+        public void SortingHandlesFailingValuesLikeSortDescriptions()
+        {
+            // Name can't be read from an entry without a game.
+            var failingEntry = new GamesCollectionViewEntry(null, null, settings, true);
+            var entryAB = new GamesCollectionViewEntry(gameAB, null, settings, true);
+            var entryC = new GamesCollectionViewEntry(gameC, null, settings, true);
+            Assert.Throws<NullReferenceException>(() => failingEntry.Name.ToString());
+
+            foreach (var direction in new[] { ListSortDirection.Ascending, ListSortDirection.Descending })
+            {
+                var entries = new List<GamesCollectionViewEntry> { entryC, failingEntry, entryAB };
+                var description = new SortDescription("Name", direction);
+                var expected = new System.Windows.Data.ListCollectionView(entries);
+                expected.SortDescriptions.Add(description);
+                var actual = new System.Windows.Data.ListCollectionView(entries) { CustomSort = new GamesCollectionViewEntryComparer(new[] { description }) };
+                // Comparing indexes because failing entry can't be converted to string for assert messages.
+                CollectionAssert.AreEqual(entries.Select(a => expected.IndexOf(a)), entries.Select(a => actual.IndexOf(a)), direction.ToString());
+            }
+        }
+
+        [Test]
         public void RefreshSortsByCurrentValues()
         {
             CreateView(GroupableField.None);

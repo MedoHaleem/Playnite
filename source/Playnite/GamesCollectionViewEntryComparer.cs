@@ -1,3 +1,4 @@
+using Playnite.SDK;
 using Playnite.SDK.Models;
 using System;
 using System.Collections;
@@ -31,6 +32,7 @@ namespace Playnite
             public CompareInfo CompareInfo;
         }
 
+        private static readonly ILogger logger = LogManager.GetLogger();
         private static readonly ConcurrentDictionary<string, Func<GamesCollectionViewEntry, object>> getters =
             new ConcurrentDictionary<string, Func<GamesCollectionViewEntry, object>>();
 
@@ -76,11 +78,25 @@ namespace Playnite
             var value = values[index] ?? (values[index] = new SortValue());
             if (!value.IsCurrent)
             {
-                UpdateValue(value, fields[index](entry));
+                UpdateValue(value, GetFieldValue(index, entry));
                 value.IsCurrent = true;
             }
 
             return value;
+        }
+
+        // SortDescriptions treat values that failed to load as null. Exception thrown from here would fail the whole view refresh.
+        private object GetFieldValue(int index, GamesCollectionViewEntry entry)
+        {
+            try
+            {
+                return fields[index](entry);
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, "Failed to get sort value.");
+                return null;
+            }
         }
 
         // Cultures and options have to match what the original comparison of each type uses:

@@ -49,6 +49,9 @@ namespace Playnite.Database
         internal LiteDatabase liteDb { get; private set; }
         private LiteCollection<TItem> liteCollection;
         private BsonMapper mapper;
+        // Passed to Add when adding by metadata name so it knows that it can use nameLookup. The lookup can't be done before calling
+        // that Add because collections that don't support adding by name override it to throw, even if the name already exists.
+        private static readonly Func<TItem, string, bool> fieldNameComparer = GameFieldComparer.FieldEquals;
         // Normalized name -> item that the last full search returned for it. This is only a shortcut, results are always
         // checked against current item data and anything not found here goes through full search.
         private readonly ConcurrentDictionary<string, TItem> nameLookup = new ConcurrentDictionary<string, TItem>(StringComparer.InvariantCultureIgnoreCase);
@@ -323,9 +326,7 @@ namespace Playnite.Database
         {
             if (property is MetadataNameProperty nameProp)
             {
-                var existingItem = string.IsNullOrEmpty(nameProp.Name) ? null : FindByFieldName(nameProp.Name);
-                // There's nothing to match at this point so don't make it search again.
-                return existingItem ?? Add(nameProp.Name, (item, name) => false);
+                return Add(nameProp.Name, fieldNameComparer);
             }
             else if (property is MetadataIdProperty idProp)
             {
@@ -349,7 +350,9 @@ namespace Playnite.Database
         public virtual TItem Add(string itemName, Func<TItem, string, bool> existingComparer)
         {
             if (string.IsNullOrEmpty(itemName)) throw new ArgumentNullException(nameof(itemName));
-            var existingItem = this.FirstOrDefault(a => existingComparer(a, itemName));
+            var existingItem = ReferenceEquals(existingComparer, fieldNameComparer) ?
+                FindByFieldName(itemName) :
+                this.FirstOrDefault(a => existingComparer(a, itemName));
             if (existingItem != null)
             {
                 return existingItem;

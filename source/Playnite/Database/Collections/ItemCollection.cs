@@ -49,6 +49,9 @@ namespace Playnite.Database
         internal LiteDatabase liteDb { get; private set; }
         private LiteCollection<TItem> liteCollection;
         private BsonMapper mapper;
+        // Normalized name -> item that the last full search returned for it. This is only a shortcut, results are always
+        // checked against current item data and anything not found here goes through full search.
+        private readonly ConcurrentDictionary<string, TItem> nameLookup = new ConcurrentDictionary<string, TItem>(StringComparer.InvariantCultureIgnoreCase);
 
         public ConcurrentDictionary<Guid, TItem> Items { get; }
 
@@ -248,11 +251,46 @@ namespace Playnite.Database
             return items;
         }
 
+        private TItem FindByFieldName(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                return this.FirstOrDefault(a => string.IsNullOrEmpty(a.Name));
+            }
+
+            var normalizedName = GameFieldComparer.Normalize(name);
+            bool isMatch(TItem item) =>
+                !string.IsNullOrEmpty(item.Name) &&
+                string.Equals(GameFieldComparer.Normalize(item.Name), normalizedName, StringComparison.InvariantCultureIgnoreCase);
+
+            if (nameLookup.TryGetValue(normalizedName, out var knownItem) && ReferenceEquals(Get(knownItem.Id), knownItem) && isMatch(knownItem))
+            {
+                return knownItem;
+            }
+
+            var existingItem = this.FirstOrDefault(isMatch);
+            if (existingItem != null)
+            {
+                nameLookup[normalizedName] = existingItem;
+            }
+
+            return existingItem;
+        }
+
+        // Item that starts using some name might be found sooner by full search than the one we remember for that name.
+        private void ForgetFieldName(TItem item)
+        {
+            if (!nameLookup.IsEmpty && !string.IsNullOrEmpty(item.Name))
+            {
+                nameLookup.TryRemove(GameFieldComparer.Normalize(item.Name), out _);
+            }
+        }
+
         public virtual TItem GetOrGenerate(MetadataProperty property)
         {
             if (property is MetadataNameProperty nameProp)
             {
-                var existingItem = this.FirstOrDefault(a => GameFieldComparer.StringEquals(a.Name, nameProp.Name));
+                var existingItem = FindByFieldName(nameProp.Name);
                 if (existingItem != null)
                 {
                     return existingItem;
@@ -285,7 +323,9 @@ namespace Playnite.Database
         {
             if (property is MetadataNameProperty nameProp)
             {
-                return Add(nameProp.Name, GameFieldComparer.FieldEquals);
+                var existingItem = string.IsNullOrEmpty(nameProp.Name) ? null : FindByFieldName(nameProp.Name);
+                // There's nothing to match at this point so don't make it search again.
+                return existingItem ?? Add(nameProp.Name, (item, name) => false);
             }
             else if (property is MetadataIdProperty idProp)
             {
@@ -374,6 +414,7 @@ namespace Playnite.Database
                 }
 
                 Items.TryAdd(itemToAdd.Id, itemToAdd);
+                ForgetFieldName(itemToAdd);
             }
 
             OnCollectionChanged(new List<TItem>() { itemToAdd }, new List<TItem>());
@@ -401,6 +442,7 @@ namespace Playnite.Database
                     }
 
                     Items.TryAdd(item.Id, item);
+                    ForgetFieldName(item);
                 }
             }
 
@@ -511,6 +553,8 @@ namespace Playnite.Database
                 {
                     itemToUpdate.CopyDiffTo(loadedItem);
                 }
+
+                ForgetFieldName(loadedItem);
             }
 
             OnItemUpdated(new List<ItemUpdateEvent<TItem>>() { new ItemUpdateEvent<TItem>(oldData, loadedItem) });
@@ -561,6 +605,7 @@ namespace Playnite.Database
                         item.CopyDiffTo(loadedItem);
                     }
 
+                    ForgetFieldName(loadedItem);
                     updates.Add(new ItemUpdateEvent<TItem>(oldData, loadedItem));
                 }
             }

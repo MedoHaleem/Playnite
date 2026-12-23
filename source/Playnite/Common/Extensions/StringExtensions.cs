@@ -11,17 +11,11 @@ using System.Web;
 
 namespace System
 {
-    class CaseInsensitiveCharComparer : EqualityComparer<char>
+    // Has to be a struct, that way JIT inlines the comparison into string similarity methods.
+    struct OrdinalCharComparer : IEqualityComparer<char>
     {
-        public override bool Equals(char x, char y)
-        {
-            return char.ToUpperInvariant(x) == char.ToUpperInvariant(y);
-        }
-
-        public override int GetHashCode(char obj)
-        {
-            return char.ToUpperInvariant(obj).GetHashCode();
-        }
+        public bool Equals(char x, char y) => x == y;
+        public int GetHashCode(char obj) => obj;
     }
 
     public static class StringExtensions
@@ -29,7 +23,6 @@ namespace System
         private static readonly CultureInfo enUSCultInfo = new CultureInfo("en-US", false);
         private const double defaultWinklerWeightThreshold = 0.7; //Winkler's paper used a default value of 0.7
         private const int winklerNumChars = 4; //Size of the prefix to be considered by the Winkler modification.
-        private static readonly EqualityComparer<char> charCaseInsensitiveComparer = new CaseInsensitiveCharComparer();
 
         public static string MD5(this string s)
         {
@@ -377,7 +370,7 @@ namespace System
 
         public static int GetLevenshteinDistanceIgnoreCase(this string source, string value)
         {
-            return GetLevenshteinDistance(source, value, charCaseInsensitiveComparer);
+            return GetLevenshteinDistanceInternal(ToUpperInvariantChars(source), ToUpperInvariantChars(value), default(OrdinalCharComparer));
         }
 
         public static int GetLevenshteinDistance(this string source, string value)
@@ -392,6 +385,23 @@ namespace System
         /// </summary>
         /// <returns>Difference. 0 complete match.</returns>
         public static int GetLevenshteinDistance(this string value1, string value2, IEqualityComparer<char> comparer)
+        {
+            return GetLevenshteinDistanceInternal(value1, value2, comparer);
+        }
+
+        // Converting everything upfront is much faster than doing it repeatedly for each compared pair of characters.
+        private static string ToUpperInvariantChars(string source)
+        {
+            var chars = source.ToCharArray();
+            for (int i = 0; i < chars.Length; i++)
+            {
+                chars[i] = char.ToUpperInvariant(chars[i]);
+            }
+
+            return new string(chars);
+        }
+
+        private static int GetLevenshteinDistanceInternal<TComparer>(string value1, string value2, TComparer comparer) where TComparer : IEqualityComparer<char>
         {
             if (value2.Length == 0)
             {
@@ -446,7 +456,7 @@ namespace System
         //Based on https://gist.github.com/ronnieoverby/2aa19724199df4ec8af6
         public static double GetJaroWinklerSimilarityIgnoreCase(this string str, string str2, double winklerWeightThreshold = defaultWinklerWeightThreshold)
         {
-            return GetJaroWinklerSimilarity(str, str2, charCaseInsensitiveComparer, winklerWeightThreshold);
+            return GetJaroWinklerSimilarityInternal(ToUpperInvariantChars(str), ToUpperInvariantChars(str2), default(OrdinalCharComparer), winklerWeightThreshold);
         }
 
         public static double GetJaroWinklerSimilarity(this string str, string str2, double winklerWeightThreshold = defaultWinklerWeightThreshold)
@@ -465,6 +475,11 @@ namespace System
         /// <param name="winklerWeightThreshold">The weight threshold is used to determine whether the similarity score is high enough to consider two strings as a match. Winkler's paper used a default value of 0.7.</param>
         /// <returns>Similarity between the specified strings.</returns>
         public static double GetJaroWinklerSimilarity(this string str, string str2, IEqualityComparer<char> comparer, double winklerWeightThreshold = defaultWinklerWeightThreshold)
+        {
+            return GetJaroWinklerSimilarityInternal(str, str2, comparer, winklerWeightThreshold);
+        }
+
+        private static double GetJaroWinklerSimilarityInternal<TComparer>(string str, string str2, TComparer comparer, double winklerWeightThreshold) where TComparer : IEqualityComparer<char>
         {
             var lLen1 = str.Length;
             var lLen2 = str2.Length;

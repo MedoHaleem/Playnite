@@ -24,6 +24,28 @@ namespace Playnite.Tests
             Assert.AreEqual(expectedOutput, output);
         }
 
+        private class UpperInvariantComparer : EqualityComparer<char>
+        {
+            public override bool Equals(char x, char y) => char.ToUpperInvariant(x) == char.ToUpperInvariant(y);
+            public override int GetHashCode(char obj) => char.ToUpperInvariant(obj).GetHashCode();
+        }
+
+        [Test]
+        public void IgnoreCaseSimilarityMatchesCaseInsensitiveComparer()
+        {
+            var random = new Random(1);
+            var chars = "aAbBcC éÉßıİiIǅдД™-1\ud83d\ude00";
+            string create(int min) => new string(Enumerable.Range(0, random.Next(min, 20)).Select(a => chars[random.Next(chars.Length)]).ToArray());
+            var comparer = new UpperInvariantComparer();
+            for (int i = 0; i < 20000; i++)
+            {
+                var a = create(0);
+                var b = create(0);
+                Assert.AreEqual(a.GetJaroWinklerSimilarity(b, comparer), a.GetJaroWinklerSimilarityIgnoreCase(b), $"{a} {b}");
+                Assert.AreEqual(a.GetLevenshteinDistance(b, comparer), a.GetLevenshteinDistanceIgnoreCase(b), $"{a} {b}");
+            }
+        }
+
         [Test]
         public void GetPathWithoutAllExtensionsTest()
         {

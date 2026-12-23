@@ -65,6 +65,9 @@ namespace Playnite
                 return false;
             }
 
+            // Collection view always filters an item right before sorting it, which makes this the place
+            // to drop values that can change without a notification (activity segments for example).
+            entry.ResetSortValues();
             return Database.GetGameMatchesFilter(entry.Game, filterSettings, settings.FuzzyMatchingInNameFilter) &&
                 IsEntryVisible(entry);
         }

@@ -56,11 +56,13 @@ namespace Playnite.FullscreenApp
         private void SetViewDescriptions()
         {
             var sortDirection = viewSettings.SortingOrderDirection == SortOrderDirection.Ascending ? ListSortDirection.Ascending : ListSortDirection.Descending;
-            CollectionView.SortDescriptions.Add(new SortDescription(viewSettings.SortingOrder.ToString(), sortDirection));
+            var sortDescriptions = new List<SortDescription> { new SortDescription(viewSettings.SortingOrder.ToString(), sortDirection) };
             if (viewSettings.SortingOrder != SortOrder.Name)
             {
-                CollectionView.SortDescriptions.Add(new SortDescription("Name", ListSortDirection.Ascending));
+                sortDescriptions.Add(new SortDescription("Name", ListSortDirection.Ascending));
             }
+
+            CollectionView.CustomSort = new GamesCollectionViewEntryComparer(sortDescriptions);
         }
 
         private void Database_GameUpdated(object sender, ItemUpdatedEventArgs<Game> args)
@@ -121,7 +123,6 @@ namespace Playnite.FullscreenApp
             Logger.Debug("Updating collection view settings.");
             using (CollectionView.DeferRefresh())
             {
-                CollectionView.SortDescriptions.Clear();
                 SetViewDescriptions();
             }
         }

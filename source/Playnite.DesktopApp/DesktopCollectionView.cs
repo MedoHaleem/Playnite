@@ -217,7 +217,6 @@ namespace Playnite.DesktopApp
             {
                 using (CollectionView.DeferRefresh())
                 {
-                    CollectionView.SortDescriptions.Clear();
                     CollectionView.GroupDescriptions.Clear();
                     SetViewDescriptions();
                 }
@@ -272,16 +271,16 @@ namespace Playnite.DesktopApp
             }
 
             currentGrouping = viewSettings.GroupingOrder;
-            CollectionView.SortDescriptions.Add(new SortDescription(viewSettings.SortingOrder.ToString(), sortDirection));
+            var sortDescriptions = new List<SortDescription> { new SortDescription(viewSettings.SortingOrder.ToString(), sortDirection) };
             if (viewSettings.SortingOrder != SortOrder.Name)
             {
-                CollectionView.SortDescriptions.Add(new SortDescription("Name", ListSortDirection.Ascending));
+                sortDescriptions.Add(new SortDescription("Name", ListSortDirection.Ascending));
             }
 
             if (viewSettings.GroupingOrder != GroupableField.None)
             {
                 CollectionView.GroupDescriptions.Add(new PropertyGroupDescription(groupFields[viewSettings.GroupingOrder]));
-                if (CollectionView.SortDescriptions.First().PropertyName != groupFields[viewSettings.GroupingOrder])
+                if (sortDescriptions.First().PropertyName != groupFields[viewSettings.GroupingOrder])
                 {
                     var order = ListSortDirection.Ascending;
                     if (viewSettings.GroupingOrder == GroupableField.PlayTime ||
@@ -293,9 +292,11 @@ namespace Playnite.DesktopApp
                         order = ListSortDirection.Descending;
                     }
 
-                    CollectionView.SortDescriptions.Insert(0, new SortDescription(groupFields[viewSettings.GroupingOrder], order));
+                    sortDescriptions.Insert(0, new SortDescription(groupFields[viewSettings.GroupingOrder], order));
                 }
             }
+
+            CollectionView.CustomSort = new GamesCollectionViewEntryComparer(sortDescriptions);
         }
 
         private Guid GetGroupingId(GroupableField orderField, Game sourceGame)

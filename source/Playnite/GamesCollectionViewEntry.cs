@@ -205,6 +205,9 @@ namespace Playnite
             get;
         }
 
+        private GamesCollectionViewEntryComparer.SortValue[] sortValues;
+        private GamesCollectionViewEntryComparer sortValuesOwner;
+
         public event PropertyChangedEventHandler PropertyChanged;
 
         public GamesCollectionViewEntry(Game game, LibraryPlugin plugin, PlayniteSettings settings, bool readOnly = false)
@@ -370,6 +373,34 @@ namespace Playnite
         private void Game_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
             OnPropertyChanged(e.PropertyName);
+        }
+
+        internal GamesCollectionViewEntryComparer.SortValue[] GetSortValues(GamesCollectionViewEntryComparer comparer, int count)
+        {
+            var values = sortValues;
+            if (values == null || sortValuesOwner != comparer)
+            {
+                values = new GamesCollectionViewEntryComparer.SortValue[count];
+                sortValuesOwner = comparer;
+                sortValues = values;
+            }
+
+            return values;
+        }
+
+        internal void ResetSortValues()
+        {
+            var values = sortValues;
+            if (values != null)
+            {
+                foreach (var value in values)
+                {
+                    if (value != null)
+                    {
+                        value.IsCurrent = false;
+                    }
+                }
+            }
         }
 
         public void OnPropertyChanged(string propertyName)

@@ -3,14 +3,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace Playnite.Database
 {
     public class GameFieldComparer : IEqualityComparer<string>
     {
-        private static readonly Regex regex = new Regex(@"[\s-]", RegexOptions.Compiled);
         public static readonly GameFieldComparer Instance = new GameFieldComparer();
 
         public bool Equals(string x, string y)
@@ -35,10 +33,29 @@ namespace Playnite.Database
                 return false;
             }
 
-            return string.Equals(
-                regex.Replace(x, ""),
-                regex.Replace(y, ""),
-                StringComparison.InvariantCultureIgnoreCase);
+            return string.Equals(Normalize(x), Normalize(y), StringComparison.InvariantCultureIgnoreCase);
+        }
+
+        /// <summary>
+        /// Removes characters that are ignored when comparing field names (white space and dashes).
+        /// </summary>
+        internal static string Normalize(string name)
+        {
+            StringBuilder result = null;
+            for (int i = 0; i < name.Length; i++)
+            {
+                var ignored = name[i] == '-' || char.IsWhiteSpace(name[i]);
+                if (ignored && result == null)
+                {
+                    result = new StringBuilder(name, 0, i, name.Length);
+                }
+                else if (!ignored)
+                {
+                    result?.Append(name[i]);
+                }
+            }
+
+            return result?.ToString() ?? name;
         }
 
         public static bool FieldEquals<T>(T x, string y) where T : DatabaseObject
@@ -53,7 +70,7 @@ namespace Playnite.Database
 
         public int GetHashCode(string obj)
         {
-            return regex.Replace(obj, "").ToLower().GetHashCode();
+            return Normalize(obj).ToLower().GetHashCode();
         }
     }
 }

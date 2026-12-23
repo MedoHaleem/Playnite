@@ -100,6 +100,103 @@ namespace Playnite.DesktopApp.Tests
             return moved;
         }
 
+        private void AddGamesForSorting()
+        {
+            var random = new Random(1);
+            var names = new[] { "co-op", "Coop", "CO-OP 2", "chata", "Cyril", "Éternal", "Eternal", "Zelda", "ångström", "Doom 10", "Doom 2", "Doom™", null, "" };
+            string pickName() => names[random.Next(names.Length)];
+            List<Guid> pickIds(List<Guid> ids) => random.Next(4) == 0 ? null : ids.OrderBy(a => random.Next()).Take(random.Next(0, 4)).ToList();
+            T create<T>(int id) where T : DatabaseObject, new() => new T { Name = id == 0 ? null : pickName() };
+
+            var tags = Enumerable.Range(0, 12).Select(create<Tag>).ToList();
+            var genres = Enumerable.Range(0, 12).Select(create<Genre>).ToList();
+            var companies = Enumerable.Range(0, 12).Select(create<Company>).ToList();
+            var platforms = Enumerable.Range(0, 5).Select(create<Platform>).ToList();
+            var sources = Enumerable.Range(0, 5).Select(create<GameSource>).ToList();
+            database.Tags.Add(tags);
+            database.Genres.Add(genres);
+            database.Companies.Add(companies);
+            database.Platforms.Add(platforms);
+            database.Sources.Add(sources);
+            database.Games.Add(Enumerable.Range(0, 150).Select(a => new Game(pickName())
+            {
+                SortingName = random.Next(4) == 0 ? pickName() : null,
+                TagIds = pickIds(tags.Select(b => b.Id).ToList()),
+                GenreIds = pickIds(genres.Select(b => b.Id).ToList()),
+                DeveloperIds = pickIds(companies.Select(b => b.Id).ToList()),
+                PlatformIds = pickIds(platforms.Select(b => b.Id).ToList()),
+                SourceId = random.Next(3) == 0 ? Guid.Empty : sources[random.Next(sources.Count)].Id,
+                Version = pickName(),
+                InstallDirectory = pickName(),
+                IsInstalled = random.Next(2) == 0,
+                Favorite = random.Next(2) == 0,
+                Playtime = (ulong)random.Next(5),
+                UserScore = random.Next(3) == 0 ? (int?)null : random.Next(100),
+                InstallSize = random.Next(3) == 0 ? (ulong?)null : (ulong)random.Next(3),
+                LastActivity = random.Next(3) == 0 ? (DateTime?)null : new DateTime(2020, 1, 1).AddDays(random.Next(20)),
+                ReleaseDate = random.Next(3) == 0 ? (ReleaseDate?)null : new ReleaseDate(2000 + random.Next(4))
+            }).ToList());
+        }
+
+        [TestCase("en-US")]
+        [TestCase("cs-CZ")]
+        [TestCase("sv-SE")]
+        public void SortingMatchesSortDescriptions(string culture)
+        {
+            var originalCulture = Thread.CurrentThread.CurrentCulture;
+            Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
+            try
+            {
+                AddGamesForSorting();
+                CreateView(GroupableField.Tag);
+                var primaryFields = Enum.GetNames(typeof(SortOrder)).Concat(new[]
+                {
+                    nameof(GamesCollectionViewEntry.Tag),
+                    nameof(GamesCollectionViewEntry.Source),
+                    nameof(GamesCollectionViewEntry.NameGroup),
+                    nameof(GamesCollectionViewEntry.ReleaseYear),
+                    nameof(GamesCollectionViewEntry.UserScoreGroup),
+                    nameof(GamesCollectionViewEntry.LastActivitySegment),
+                    nameof(GamesCollectionViewEntry.InstallationState),
+                    nameof(GamesCollectionViewEntry.InstallDriveGroup)
+                });
+
+                foreach (var field in primaryFields)
+                {
+                    foreach (var direction in new[] { ListSortDirection.Ascending, ListSortDirection.Descending })
+                    {
+                        var descriptions = new List<SortDescription> { new SortDescription(field, direction), new SortDescription("Name", ListSortDirection.Ascending) };
+                        var expected = new System.Windows.Data.ListCollectionView(view.Items.ToList());
+                        descriptions.ForEach(a => expected.SortDescriptions.Add(a));
+                        var actual = new System.Windows.Data.ListCollectionView(view.Items.ToList()) { CustomSort = new GamesCollectionViewEntryComparer(descriptions) };
+                        CollectionAssert.AreEqual(expected.Cast<object>().ToList(), actual.Cast<object>().ToList(), $"{field} {direction}");
+                    }
+                }
+            }
+            finally
+            {
+                Thread.CurrentThread.CurrentCulture = originalCulture;
+            }
+        }
+
+        [Test]
+        public void RefreshSortsByCurrentValues()
+        {
+            CreateView(GroupableField.None);
+            List<string> names() => view.CollectionView.Cast<GamesCollectionViewEntry>().Select(a => a.Name).ToList();
+            CollectionAssert.AreEqual(new[] { "Game AB", "Game C" }, names());
+
+            gameAB.Name = "Game D";
+            view.CollectionView.Refresh();
+            CollectionAssert.AreEqual(new[] { "Game C", "Game D" }, names());
+
+            settings.ViewSettings.SortingOrderDirection = SortOrderDirection.Descending;
+            CollectionAssert.AreEqual(new[] { "Game D", "Game C" }, names());
+
+            database.Games.Add(new Game("Game CC"));
+            CollectionAssert.AreEqual(new[] { "Game D", "Game CC", "Game C" }, names());
+        }
+
         [Test]
         public void GroupedByTagGameWithTwoTagsHasTwoEntries()
         {

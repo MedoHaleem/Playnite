@@ -247,9 +247,9 @@ namespace Playnite.Database
             return filterSettings.ReleaseYear.Values.Contains(game.ReleaseYear.ToString());
         }
 
-        private bool MatchPlaytime(Game game) => MatchEnumField(filterSettings.PlayTime, (int)game.PlaytimeCategory);
+        private bool MatchPlaytime(Game game) => MatchEnumField(filterSettings.PlayTime, game, g => (int)g.PlaytimeCategory);
 
-        private bool MatchInstallSize(Game game) => MatchEnumField(filterSettings.InstallSize, (int)game.InstallSizeGroup);
+        private bool MatchInstallSize(Game game) => MatchEnumField(filterSettings.InstallSize, game, g => (int)g.InstallSizeGroup);
 
         private bool MatchVersion(Game game)
         {
@@ -261,13 +261,13 @@ namespace Playnite.Database
 
         private bool MatchCompletionStatus(Game game) => IsFilterMatchingSingle(filterSettings.CompletionStatuses, game.CompletionStatusId, game, g => g.CompletionStatus);
 
-        private bool MatchLastActivity(Game game) => MatchEnumField(filterSettings.LastActivity, (int)game.LastActivitySegment);
+        private bool MatchLastActivity(Game game) => MatchEnumField(filterSettings.LastActivity, game, g => (int)g.LastActivitySegment);
 
-        private bool MatchRecentActivity(Game game) => MatchEnumField(filterSettings.RecentActivity, (int)game.RecentActivitySegment);
+        private bool MatchRecentActivity(Game game) => MatchEnumField(filterSettings.RecentActivity, game, g => (int)g.RecentActivitySegment);
 
-        private bool MatchDateAdded(Game game) => MatchEnumField(filterSettings.Added, (int)game.AddedSegment);
+        private bool MatchDateAdded(Game game) => MatchEnumField(filterSettings.Added, game, g => (int)g.AddedSegment);
 
-        private bool MatchDateModified(Game game) => MatchEnumField(filterSettings.Modified, (int)game.ModifiedSegment);
+        private bool MatchDateModified(Game game) => MatchEnumField(filterSettings.Modified, game, g => (int)g.ModifiedSegment);
 
         private bool MatchUserScore(Game game) => IsScoreFilterMatching(filterSettings.UserScore, game.UserScoreGroup);
 
@@ -297,12 +297,13 @@ namespace Playnite.Database
 
         private bool MatchFeatures(Game game) => IsFilterMatchingList(filterSettings.Feature, game.FeatureIds, game, g => g.Features);
 
-        private static bool MatchEnumField(EnumFilterItemProperties enumFilter, int enumFieldValue)
+        // Value is only resolved when the filter is set, date segments are too expensive to calculate for every game.
+        private static bool MatchEnumField(EnumFilterItemProperties enumFilter, Game game, Func<Game, int> valueSelector)
         {
             if (enumFilter?.IsSet != true)
                 return true;
 
-            return enumFilter.Values.Contains(enumFieldValue);
+            return enumFilter.Values.Contains(valueSelector(game));
         }
 
         /// <summary>

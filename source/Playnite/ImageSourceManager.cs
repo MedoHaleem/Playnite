@@ -2,12 +2,11 @@
 using Playnite.Database;
 using Playnite.SDK;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing.Imaging;
 using System.IO;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using System.Threading;
 using System.Windows;
 using System.Windows.Media.Imaging;
 
@@ -17,8 +16,98 @@ namespace Playnite
     {
         private static ILogger logger = LogManager.GetLogger();
         private static GameDatabase database;
-        public static MemoryCache Cache = new MemoryCache(Units.MegaBytesToBytes(100));
+        public static MemoryCache Cache = new MemoryCache(Units.MegaBytesToBytes(Environment.Is64BitOperatingSystem ? 384 : 128));
         private const string btmpPropsFld = "bitmappros";
+        private const string ResourceKeyPrefix = "__res__\0";
+        private static readonly object cacheSubscriptionLock = new object();
+        private static readonly object cacheTrackingLock = new object();
+        private static MemoryCache subscribedCache;
+        private static readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> cacheKeysBySource =
+            new ConcurrentDictionary<string, ConcurrentDictionary<string, byte>>();
+        private static readonly ConcurrentDictionary<string, string> sourceByCacheKey =
+            new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, Lazy<BitmapSource>> inFlightDecodes =
+            new ConcurrentDictionary<string, Lazy<BitmapSource>>();
+
+        static ImageSourceManager()
+        {
+            EnsureCacheSubscription();
+        }
+
+        internal static int TrackedSourceCount => cacheKeysBySource.Count;
+        internal static int TrackedCacheKeyCount => sourceByCacheKey.Count;
+        internal static bool IsSourceTracked(string source) => cacheKeysBySource.ContainsKey(source);
+
+        private static MemoryCache EnsureCacheSubscription()
+        {
+            var current = Cache;
+            if (ReferenceEquals(subscribedCache, current))
+            {
+                return current;
+            }
+
+            lock (cacheSubscriptionLock)
+            {
+                current = Cache;
+                if (!ReferenceEquals(subscribedCache, current))
+                {
+                    if (subscribedCache != null)
+                    {
+                        subscribedCache.ItemRemoved -= Cache_ItemRemoved;
+                    }
+
+                    lock (cacheTrackingLock)
+                    {
+                        cacheKeysBySource.Clear();
+                        sourceByCacheKey.Clear();
+                    }
+
+                    subscribedCache = current;
+                    if (current != null)
+                    {
+                        current.ItemRemoved += Cache_ItemRemoved;
+                    }
+                }
+            }
+
+            return current;
+        }
+
+        private static void Cache_ItemRemoved(string cacheKey)
+        {
+            if (cacheKey == null)
+            {
+                return;
+            }
+
+            lock (cacheTrackingLock)
+            {
+                if (sourceByCacheKey.TryRemove(cacheKey, out var source) &&
+                    cacheKeysBySource.TryGetValue(source, out var keys))
+                {
+                    keys.TryRemove(cacheKey, out _);
+                    if (keys.IsEmpty)
+                    {
+                        cacheKeysBySource.TryRemove(source, out _);
+                    }
+                }
+            }
+        }
+
+        internal static string BuildCacheKey(string key, BitmapLoadProperties loadProperties)
+        {
+            if (loadProperties == null)
+            {
+                return key;
+            }
+
+            return $"{key}\0{loadProperties.MaxDecodePixelWidth}x{loadProperties.MaxDecodePixelHeight};{loadProperties.DpiScale?.DpiScaleX}x{loadProperties.DpiScale?.DpiScaleY};{loadProperties.Source};{loadProperties.Scaling}";
+        }
+
+        private static string BuildResourceCacheKey(string resourceKey, BitmapLoadProperties loadProperties)
+        {
+            return BuildCacheKey(ResourceKeyPrefix + resourceKey, loadProperties);
+        }
 
         public static void SetDatabase(GameDatabase db)
         {
@@ -35,7 +124,138 @@ namespace Playnite
         {
             if (args.EventType == FileEvent.Removed)
             {
-                Cache.TryRemove(args.FileId, out var file);
+                var cache = EnsureCacheSubscription();
+                if (cache == null)
+                {
+                    return;
+                }
+
+                List<string> keysToRemove = null;
+                lock (cacheTrackingLock)
+                {
+                    if (cache.CurrentSize == 0 && (!cacheKeysBySource.IsEmpty || !sourceByCacheKey.IsEmpty))
+                    {
+                        cacheKeysBySource.Clear();
+                        sourceByCacheKey.Clear();
+                        return;
+                    }
+
+                    if (cacheKeysBySource.TryRemove(args.FileId, out var keys))
+                    {
+                        keysToRemove = new List<string>(keys.Keys);
+                        foreach (var cacheKey in keysToRemove)
+                        {
+                            sourceByCacheKey.TryRemove(cacheKey, out _);
+                        }
+                    }
+                }
+
+                if (keysToRemove != null)
+                {
+                    foreach (var cacheKey in keysToRemove)
+                    {
+                        cache.TryRemove(cacheKey, out _);
+                    }
+                }
+
+                cache.TryRemove(args.FileId, out _);
+            }
+        }
+
+        public static bool TryGetCachedImage(string source, BitmapLoadProperties loadProperties, out BitmapSource image)
+        {
+            if (DesignerTools.IsInDesignMode || source.IsNullOrEmpty())
+            {
+                image = null;
+                return false;
+            }
+
+            var cache = EnsureCacheSubscription();
+            var cacheKey = BuildCacheKey(source, loadProperties);
+            if (cache != null && cache.TryGet(cacheKey, out var item) && item?.CacheObject is BitmapSource bitmap)
+            {
+                image = bitmap;
+                return true;
+            }
+
+            image = null;
+            return false;
+        }
+
+        public static bool TryGetCachedResourceImage(string resourceKey, BitmapLoadProperties loadProperties, out BitmapSource image)
+        {
+            if (DesignerTools.IsInDesignMode || resourceKey.IsNullOrEmpty())
+            {
+                image = null;
+                return false;
+            }
+
+            var cache = EnsureCacheSubscription();
+            var cacheKey = BuildResourceCacheKey(resourceKey, loadProperties);
+            if (cache != null && cache.TryGet(cacheKey, out var item) && item?.CacheObject is BitmapSource bitmap)
+            {
+                image = bitmap;
+                return true;
+            }
+
+            image = null;
+            return false;
+        }
+
+        private static void AddToCache(string source, string cacheKey, BitmapSource imageData, BitmapLoadProperties loadProperties)
+        {
+            if (imageData == null)
+            {
+                return;
+            }
+
+            var cache = EnsureCacheSubscription();
+            if (cache == null)
+            {
+                return;
+            }
+
+            long imageSize = 0;
+            try
+            {
+                imageSize = imageData.GetSizeInMemory();
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, $"Failed to get image memory size: {source}");
+            }
+
+            if (imageSize <= 0)
+            {
+                return;
+            }
+
+            if (cache.CurrentSize == 0 && (!cacheKeysBySource.IsEmpty || !sourceByCacheKey.IsEmpty))
+            {
+                lock (cacheTrackingLock)
+                {
+                    if (cache.CurrentSize == 0)
+                    {
+                        cacheKeysBySource.Clear();
+                        sourceByCacheKey.Clear();
+                    }
+                }
+            }
+
+            if (cache.TryAdd(cacheKey, imageData, imageSize, new Dictionary<string, object>
+            {
+                { btmpPropsFld, loadProperties }
+            }))
+            {
+                lock (cacheTrackingLock)
+                {
+                    if (cache.Contains(cacheKey))
+                    {
+                        sourceByCacheKey[cacheKey] = source;
+                        var keys = cacheKeysBySource.GetOrAdd(source, _ => new ConcurrentDictionary<string, byte>());
+                        keys.TryAdd(cacheKey, 0);
+                    }
+                }
             }
         }
 
@@ -109,22 +329,16 @@ namespace Playnite
 
         public static BitmapSource GetResourceImage(string resourceKey, bool cached, BitmapLoadProperties loadProperties = null)
         {
-            if (cached && Cache.TryGet(resourceKey, out var image))
+            if (resourceKey.IsNullOrEmpty())
             {
-                BitmapLoadProperties existingMetadata = null;
-                if (image.Metadata.TryGetValue(btmpPropsFld, out object metaValue))
-                {
-                    existingMetadata = (BitmapLoadProperties)metaValue;
-                }
+                return null;
+            }
 
-                if (existingMetadata?.MaxDecodePixelWidth == loadProperties?.MaxDecodePixelWidth)
-                {
-                    return image.CacheObject as BitmapSource;
-                }
-                else
-                {
-                    Cache.TryRemove(resourceKey);
-                }
+            var cache = EnsureCacheSubscription();
+            var cacheKey = BuildResourceCacheKey(resourceKey, loadProperties);
+            if (cached && cache != null && cache.TryGet(cacheKey, out var image) && image?.CacheObject is BitmapSource cachedBitmap)
+            {
+                return cachedBitmap;
             }
 
             var resource = ResourceProvider.GetResource(resourceKey) as BitmapSource;
@@ -135,23 +349,7 @@ namespace Playnite
 
             if (cached && resource != null)
             {
-                long imageSize = 0;
-                try
-                {
-                    imageSize = resource.GetSizeInMemory();
-                }
-                catch (Exception e)
-                {
-                    logger.Error(e, $"Failed to get image memory size: {resourceKey}");
-                }
-
-                if (imageSize > 0)
-                {
-                    Cache.TryAdd(resourceKey, resource, imageSize, new Dictionary<string, object>
-                    {
-                        { btmpPropsFld, loadProperties }
-                    });
-                }
+                AddToCache(ResourceKeyPrefix + resourceKey, cacheKey, resource, loadProperties);
             }
 
             return resource;
@@ -169,24 +367,47 @@ namespace Playnite
                 return null;
             }
 
-            if (cached && Cache.TryGet(source, out var image))
+            var cache = EnsureCacheSubscription();
+            var cacheKey = BuildCacheKey(source, loadProperties);
+            if (cached && cache != null && cache.TryGet(cacheKey, out var image) && image?.CacheObject is BitmapSource cachedBitmap)
             {
-                BitmapLoadProperties existingMetadata = null;
-                if (image.Metadata.TryGetValue(btmpPropsFld, out object metaValue))
-                {
-                    existingMetadata = (BitmapLoadProperties)metaValue;
-                }
-
-                if (existingMetadata == loadProperties)
-                {
-                    return image.CacheObject as BitmapSource;
-                }
-                else
-                {
-                    Cache.TryRemove(source);
-                }
+                return cachedBitmap;
             }
 
+            if (DesignerTools.IsInDesignMode)
+            {
+                return LoadImageUncached(source, false, cacheKey, loadProperties);
+            }
+
+            var lazyDecode = new Lazy<BitmapSource>(
+                () => LoadImageUncached(source, cached, cacheKey, loadProperties),
+                LazyThreadSafetyMode.ExecutionAndPublication);
+            var active = inFlightDecodes.GetOrAdd(cacheKey, lazyDecode);
+            if (ReferenceEquals(active, lazyDecode))
+            {
+                try
+                {
+                    return active.Value;
+                }
+                finally
+                {
+                    inFlightDecodes.TryRemove(cacheKey, out _);
+                }
+            }
+            else
+            {
+                var result = active.Value;
+                if (cached && result != null)
+                {
+                    AddToCache(source, cacheKey, result, loadProperties);
+                }
+
+                return result;
+            }
+        }
+
+        private static BitmapSource LoadImageUncached(string source, bool cached, string cacheKey, BitmapLoadProperties loadProperties)
+        {
             if (source.StartsWith("resources:") || source.StartsWith("pack://"))
             {
                 try
@@ -205,11 +426,7 @@ namespace Playnite
                         {
                             if (cached)
                             {
-                                Cache.TryAdd(source, imageData, imageData.GetSizeInMemory(),
-                                    new Dictionary<string, object>
-                                    {
-                                    { btmpPropsFld, loadProperties }
-                                    });
+                                AddToCache(source, cacheKey, imageData, loadProperties);
                             }
 
                             return imageData;
@@ -243,71 +460,105 @@ namespace Playnite
                 }
             }
 
-            if (File.Exists(source))
+            bool isRooted = false;
+            try
             {
-                try
-                {
-                    var imageData = BitmapExtensions.BitmapFromFile(source, loadProperties);
-                    if (imageData != null)
-                    {
-                        if (cached)
-                        {
-                            Cache.TryAdd(source, imageData, imageData.GetSizeInMemory(),
-                                new Dictionary<string, object>
-                                {
-                                    { btmpPropsFld, loadProperties }
-                                });
-                        }
+                isRooted = Path.IsPathRooted(source);
+            }
+            catch (ArgumentException)
+            {
+            }
 
-                        return imageData;
-                    }
-                }
-                catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            if (isRooted)
+            {
+                if (File.Exists(source))
                 {
-                    logger.Error(e, "Failed to create bitmap from " + source);
+                    return LoadFromFile(source, cached, cacheKey, loadProperties);
+                }
+
+                if (database == null)
+                {
+                    logger.Error("Cannot load database image, database not found.");
                     return null;
                 }
             }
-
-            try
+            else
             {
+                if (database != null)
+                {
+                    try
+                    {
+                        var imageData = database.GetFileAsImage(source, loadProperties);
+                        if (imageData != null)
+                        {
+                            if (cached)
+                            {
+                                AddToCache(source, cacheKey, imageData, loadProperties);
+                            }
+
+                            return imageData;
+                        }
+                    }
+                    catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
+                    {
+                        logger.Error(exc, $"Failed to get bitmap from {source} database file.");
+                        return null;
+                    }
+                }
+
+                if (File.Exists(source))
+                {
+                    return LoadFromFile(source, cached, cacheKey, loadProperties);
+                }
+
                 if (database == null)
                 {
                     logger.Error("Cannot load database image, database not found.");
                     return null;
                 }
 
-                try
-                {
-                    var imageData = database.GetFileAsImage(source, loadProperties);
-                    if (imageData == null)
-                    {
-                        logger.Warn("Image not found in database: " + source);
-                        return null;
-                    }
-                    else
-                    {
-                        if (cached)
-                        {
-                            Cache.TryAdd(source, imageData, imageData.GetSizeInMemory(),
-                                new Dictionary<string, object>
-                                {
-                                    { btmpPropsFld, loadProperties }
-                                });
-                        }
+                logger.Warn("Image not found in database: " + source);
+                return null;
+            }
 
-                        return imageData;
-                    }
-                }
-                catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
+            try
+            {
+                var imageData = database.GetFileAsImage(source, loadProperties);
+                if (imageData == null)
                 {
-                    logger.Error(exc, $"Failed to get bitmap from {source} database file.");
+                    logger.Warn("Image not found in database: " + source);
                     return null;
                 }
+
+                if (cached)
+                {
+                    AddToCache(source, cacheKey, imageData, loadProperties);
+                }
+
+                return imageData;
             }
             catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
             {
-                logger.Error(exc, "Failed to load image from database.");
+                logger.Error(exc, $"Failed to get bitmap from {source} database file.");
+                return null;
+            }
+        }
+
+        private static BitmapSource LoadFromFile(string source, bool cached, string cacheKey, BitmapLoadProperties loadProperties)
+        {
+            try
+            {
+                var imageData = BitmapExtensions.BitmapFromFile(source, loadProperties);
+                if (imageData != null && cached)
+                {
+                    AddToCache(source, cacheKey, imageData, loadProperties);
+                }
+
+                return imageData;
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Error(e, "Failed to create bitmap from " + source);
                 return null;
             }
         }

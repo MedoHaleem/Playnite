@@ -102,6 +102,22 @@ namespace Playnite.DesktopApp.Tests
             return moved;
         }
 
+        [Test]
+        public void DeletedTagIsNotUsedForSorting()
+        {
+            settings.ViewSettings.SortingOrder = SortOrder.Tags;
+            settings.ViewSettings.SortingOrderDirection = SortOrderDirection.Ascending;
+            gameAB.TagIds = new List<Guid> { tagA.Id, tagC.Id };
+            gameC.TagIds = new List<Guid> { tagB.Id };
+            CreateView(GroupableField.None);
+            string games() => string.Join(", ", view.CollectionView.Cast<GamesCollectionViewEntry>().Select(a => $"{a.Name}: {string.Join("+", a.Tags.Select(b => b.Name))}"));
+            Assert.AreEqual("Game AB: Tag A+Tag C, Game C: Tag B", games());
+
+            database.Tags.Remove(tagA);
+            view.CollectionView.Refresh();
+            Assert.AreEqual("Game C: Tag B, Game AB: Tag C", games());
+        }
+
         private void AddGamesForSorting()
         {
             var random = new Random(1);

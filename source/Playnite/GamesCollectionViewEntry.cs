@@ -18,6 +18,43 @@ namespace Playnite
 {
     public class GamesCollectionViewEntry : INotifyPropertyChanged, IDisposable
     {
+        // ID lists can be modified without the game raising any change notification. Removing a tag from the database does that
+        // to all games that use it and extensions can do it too. That's why this remembers what the list was created from.
+        private sealed class CachedItemList<T> where T : DatabaseObject
+        {
+            private readonly Guid[] ids;
+            private readonly string[] names;
+
+            public ComparableDbItemList<T> List { get; }
+
+            public CachedItemList(Guid[] ids, List<T> items)
+            {
+                this.ids = ids;
+                List = new ComparableDbItemList<T>(items);
+                names = List.Select(a => a.Name).ToArray();
+            }
+
+            public bool IsCurrent(List<Guid> currentIds)
+            {
+                // Items that are not in the database are missing from the list and could be added there later.
+                if (ids.Length != (currentIds?.Count ?? 0) || ids.Length != names.Length || ids.Length != List.Count)
+                {
+                    return false;
+                }
+
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    // Names are checked because the list is sorted by them.
+                    if (ids[i] != currentIds[i] || !string.Equals(names[i], List[i].Name, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
         private static readonly ILogger logger = LogManager.GetLogger();
         private readonly PlayniteSettings settings;
 
@@ -26,20 +63,31 @@ namespace Playnite
         public static BitmapLoadProperties BackgroundImageProperties { get; private set; }
         public static BitmapLoadProperties FullscreenListCoverProperties { get; private set; }
 
+        private CachedItemList<Tag> tagsCache;
+        private CachedItemList<GameFeature> featuresCache;
+        private CachedItemList<Genre> genresCache;
+        private CachedItemList<Company> developersCache;
+        private CachedItemList<Company> publishersCache;
+        private CachedItemList<Category> categoriesCache;
+        private CachedItemList<AgeRating> ageRatingsCache;
+        private CachedItemList<Series> seriesCache;
+        private CachedItemList<Region> regionsCache;
+        private CachedItemList<Platform> platformsCache;
+
         public LibraryPlugin LibraryPlugin { get; }
         public Guid Id => Game.Id;
         public Guid PluginId => Game.PluginId;
         public string GameId => Game.GameId;
-        public ComparableDbItemList<Tag> Tags => new ComparableDbItemList<Tag>(Game.Tags);
-        public ComparableDbItemList<GameFeature> Features => new ComparableDbItemList<GameFeature>(Game.Features);
-        public ComparableDbItemList<Genre> Genres => new ComparableDbItemList<Genre>(Game.Genres);
-        public ComparableDbItemList<Company> Developers => new ComparableDbItemList<Company>(Game.Developers);
-        public ComparableDbItemList<Company> Publishers => new ComparableDbItemList<Company>(Game.Publishers);
-        public ComparableDbItemList<Category> Categories => new ComparableDbItemList<Category>(Game.Categories);
-        public ComparableDbItemList<AgeRating> AgeRatings => new ComparableDbItemList<AgeRating>(Game.AgeRatings);
-        public ComparableDbItemList<Series> Series => new ComparableDbItemList<Series>(Game.Series);
-        public ComparableDbItemList<Region> Regions => new ComparableDbItemList<Region>(Game.Regions);
-        public ComparableDbItemList<Platform> Platforms => new ComparableDbItemList<Platform>(Game.Platforms);
+        public ComparableDbItemList<Tag> Tags => GetCachedList(ref tagsCache, Game.TagIds, a => a.Tags);
+        public ComparableDbItemList<GameFeature> Features => GetCachedList(ref featuresCache, Game.FeatureIds, a => a.Features);
+        public ComparableDbItemList<Genre> Genres => GetCachedList(ref genresCache, Game.GenreIds, a => a.Genres);
+        public ComparableDbItemList<Company> Developers => GetCachedList(ref developersCache, Game.DeveloperIds, a => a.Developers);
+        public ComparableDbItemList<Company> Publishers => GetCachedList(ref publishersCache, Game.PublisherIds, a => a.Publishers);
+        public ComparableDbItemList<Category> Categories => GetCachedList(ref categoriesCache, Game.CategoryIds, a => a.Categories);
+        public ComparableDbItemList<AgeRating> AgeRatings => GetCachedList(ref ageRatingsCache, Game.AgeRatingIds, a => a.AgeRatings);
+        public ComparableDbItemList<Series> Series => GetCachedList(ref seriesCache, Game.SeriesIds, a => a.Series);
+        public ComparableDbItemList<Region> Regions => GetCachedList(ref regionsCache, Game.RegionIds, a => a.Regions);
+        public ComparableDbItemList<Platform> Platforms => GetCachedList(ref platformsCache, Game.PlatformIds, a => a.Platforms);
         public ReleaseDate? ReleaseDate => Game.ReleaseDate;
         public int? ReleaseYear => Game.ReleaseYear;
         public DateTime? LastActivity => Game.LastActivity;
@@ -370,6 +418,18 @@ namespace Playnite
             Game.PropertyChanged -= Game_PropertyChanged;
         }
 
+        private ComparableDbItemList<T> GetCachedList<T>(ref CachedItemList<T> cache, List<Guid> ids, Func<Game, List<T>> getItems) where T : DatabaseObject
+        {
+            var current = cache;
+            if (current?.IsCurrent(ids) != true)
+            {
+                current = new CachedItemList<T>(ids?.ToArray() ?? new Guid[0], getItems(Game));
+                cache = current;
+            }
+
+            return current.List;
+        }
+
         private void Game_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
             OnPropertyChanged(e.PropertyName);
@@ -405,6 +465,66 @@ namespace Playnite
 
         public void OnPropertyChanged(string propertyName)
         {
+            if (string.IsNullOrEmpty(propertyName))
+            {
+                tagsCache = null;
+                featuresCache = null;
+                genresCache = null;
+                developersCache = null;
+                publishersCache = null;
+                categoriesCache = null;
+                ageRatingsCache = null;
+                seriesCache = null;
+                regionsCache = null;
+                platformsCache = null;
+            }
+            else
+            {
+                switch (propertyName)
+                {
+                    case nameof(Game.TagIds):
+                    case nameof(Game.Tags):
+                        tagsCache = null;
+                        break;
+                    case nameof(Game.FeatureIds):
+                    case nameof(Game.Features):
+                        featuresCache = null;
+                        break;
+                    case nameof(Game.GenreIds):
+                    case nameof(Game.Genres):
+                        genresCache = null;
+                        break;
+                    case nameof(Game.DeveloperIds):
+                    case nameof(Game.Developers):
+                        developersCache = null;
+                        break;
+                    case nameof(Game.PublisherIds):
+                    case nameof(Game.Publishers):
+                        publishersCache = null;
+                        break;
+                    case nameof(Game.CategoryIds):
+                    case nameof(Game.Categories):
+                        categoriesCache = null;
+                        break;
+                    case nameof(Game.AgeRatingIds):
+                    case nameof(Game.AgeRatings):
+                        ageRatingsCache = null;
+                        break;
+                    case nameof(Game.SeriesIds):
+                    case nameof(Game.Series):
+                        seriesCache = null;
+                        break;
+                    case nameof(Game.RegionIds):
+                    case nameof(Game.Regions):
+                        regionsCache = null;
+                        break;
+                    case nameof(Game.PlatformIds):
+                    case nameof(Game.Platforms):
+                        platformsCache = null;
+                        break;
+                }
+            }
+
             if (propertyName == nameof(Game.SortingName) || propertyName == nameof(Game.Name))
             {
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Game.Name)));

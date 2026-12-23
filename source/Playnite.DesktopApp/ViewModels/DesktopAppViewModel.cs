@@ -32,6 +32,7 @@ using System.Windows.Media;
 using System.Drawing.Imaging;
 using Playnite.DesktopApp.Controls;
 using System.Diagnostics;
+using System.Windows.Threading;
 using Playnite.SDK.Events;
 using Playnite.Emulators;
 
@@ -46,6 +47,8 @@ namespace Playnite.DesktopApp.ViewModels
         private Controls.LibraryStatistics statsView;
         private Controls.Views.Library libraryView;
         private SearchViewModel currentGlobalSearch;
+        private DispatcherTimer gridItemWidthDebounceTimer;
+        private BitmapLoadProperties pendingGridItemWidthOldCoverProperties;
 
         public DesktopGamesEditor GamesEditor { get; }
 
@@ -313,10 +316,15 @@ namespace Playnite.DesktopApp.ViewModels
 
         private void AppSettings_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(PlayniteSettings.GridItemWidth))
+            {
+                RestartGridItemWidthDebounceTimer();
+                return;
+            }
+
             var oldDetailsListIconProperties = GamesCollectionViewEntry.DetailsListIconProperties;
             var oldGridViewCoverProperties = GamesCollectionViewEntry.GridViewCoverProperties;
-            if (e.PropertyName == nameof(PlayniteSettings.GridItemWidth) ||
-                e.PropertyName == nameof(PlayniteSettings.CoverAspectRatio) ||
+            if (e.PropertyName == nameof(PlayniteSettings.CoverAspectRatio) ||
                 e.PropertyName == nameof(PlayniteSettings.CoverArtStretch) ||
                 e.PropertyName == nameof(PlayniteSettings.ImageScalerMode) ||
                 e.PropertyName == nameof(PlayniteSettings.DetailsViewListIconSize))
@@ -331,9 +339,9 @@ namespace Playnite.DesktopApp.ViewModels
                 notifyProps.Add(nameof(GamesCollectionViewEntry.DefaultDetailsListIconObjectCached));
             }
 
-            if ((e.PropertyName == nameof(PlayniteSettings.GridItemWidth) ||
-                e.PropertyName == nameof(PlayniteSettings.CoverAspectRatio) ||
-                e.PropertyName == nameof(PlayniteSettings.CoverArtStretch)) && oldGridViewCoverProperties != GamesCollectionViewEntry.GridViewCoverProperties)
+            if ((e.PropertyName == nameof(PlayniteSettings.CoverAspectRatio) ||
+                e.PropertyName == nameof(PlayniteSettings.CoverArtStretch) ||
+                e.PropertyName == nameof(PlayniteSettings.ImageScalerMode)) && oldGridViewCoverProperties != GamesCollectionViewEntry.GridViewCoverProperties)
             {
                 notifyProps.Add(nameof(GamesCollectionViewEntry.GridViewCoverObjectCached));
                 notifyProps.Add(nameof(GamesCollectionViewEntry.DefaultGridViewCoverObjectCached));
@@ -341,12 +349,51 @@ namespace Playnite.DesktopApp.ViewModels
 
             if (notifyProps.HasItems())
             {
-                GamesView.NotifyItemPropertyChanges(notifyProps.ToArray());
+                GamesView?.NotifyItemPropertyChanges(notifyProps.ToArray());
             }
 
             if (e.PropertyName == nameof(PlayniteSettings.SystemSearchHotkey))
             {
                 RegisterSystemSearchHotkey();
+            }
+        }
+
+        private void RestartGridItemWidthDebounceTimer()
+        {
+            if (gridItemWidthDebounceTimer == null)
+            {
+                pendingGridItemWidthOldCoverProperties = GamesCollectionViewEntry.GridViewCoverProperties;
+                gridItemWidthDebounceTimer = new DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(120)
+                };
+                gridItemWidthDebounceTimer.Tick += GridItemWidthDebounceTimer_Tick;
+            }
+            else if (!gridItemWidthDebounceTimer.IsEnabled)
+            {
+                pendingGridItemWidthOldCoverProperties = GamesCollectionViewEntry.GridViewCoverProperties;
+            }
+
+            gridItemWidthDebounceTimer.Stop();
+            gridItemWidthDebounceTimer.Start();
+        }
+
+        private void GridItemWidthDebounceTimer_Tick(object sender, EventArgs e)
+        {
+            gridItemWidthDebounceTimer.Stop();
+            if (IsDisposing)
+            {
+                return;
+            }
+
+            var oldGridViewCoverProperties = pendingGridItemWidthOldCoverProperties;
+            pendingGridItemWidthOldCoverProperties = null;
+            GamesCollectionViewEntry.InitItemViewProperties(App, AppSettings);
+            if (oldGridViewCoverProperties != GamesCollectionViewEntry.GridViewCoverProperties)
+            {
+                GamesView?.NotifyItemPropertyChanges(
+                    nameof(GamesCollectionViewEntry.GridViewCoverObjectCached),
+                    nameof(GamesCollectionViewEntry.DefaultGridViewCoverObjectCached));
             }
         }
 
@@ -1098,6 +1145,12 @@ namespace Playnite.DesktopApp.ViewModels
         public void Dispose()
         {
             IsDisposing = true;
+            if (gridItemWidthDebounceTimer != null)
+            {
+                gridItemWidthDebounceTimer.Stop();
+                gridItemWidthDebounceTimer.Tick -= GridItemWidthDebounceTimer_Tick;
+                gridItemWidthDebounceTimer = null;
+            }
             GamesView?.Dispose();
             GamesStats?.Dispose();
             AppSettings.FilterSettings.PropertyChanged -= FilterSettings_PropertyChanged;

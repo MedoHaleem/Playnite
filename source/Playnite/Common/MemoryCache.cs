@@ -79,6 +79,8 @@ namespace Playnite.Common
         private long lowWaterMark = 0;
         private long currentSize = 0;
 
+        internal event Action<string> ItemRemoved;
+
         public long CurrentSize => Interlocked.Read(ref currentSize);
 
         public MemoryCache(long memoryLimit)
@@ -96,6 +98,28 @@ namespace Playnite.Common
             }
         }
 
+        private readonly struct CacheEntryStamp
+        {
+            public readonly string Key;
+            public readonly long Stamp;
+
+            public CacheEntryStamp(string key, long stamp)
+            {
+                Key = key;
+                Stamp = stamp;
+            }
+        }
+
+        private sealed class CacheEntryStampComparer : IComparer<CacheEntryStamp>
+        {
+            public static readonly CacheEntryStampComparer Instance = new CacheEntryStampComparer();
+
+            public int Compare(CacheEntryStamp x, CacheEntryStamp y)
+            {
+                return x.Stamp.CompareTo(y.Stamp);
+            }
+        }
+
         private void ReleaseOldestItems(string keepId)
         {
             lock (evictionLock)
@@ -105,21 +129,33 @@ namespace Playnite.Common
                     return;
                 }
 
-                // ToArray reason:
-                // https://stackoverflow.com/questions/11692389/getting-argument-exception-in-concurrent-dictionary-when-sorting-and-displaying
-                foreach (var item in cache.ToArray().OrderBy(a => a.Value.AccessStamp))
+                var items = new CacheEntryStamp[Math.Max(cache.Count + 8, 16)];
+                int count = 0;
+                foreach (var kvp in cache)
+                {
+                    if (count == items.Length)
+                    {
+                        Array.Resize(ref items, items.Length * 2);
+                    }
+
+                    items[count++] = new CacheEntryStamp(kvp.Key, kvp.Value.AccessStamp);
+                }
+
+                Array.Sort(items, 0, count, CacheEntryStampComparer.Instance);
+                for (int i = 0; i < count; i++)
                 {
                     if (CurrentSize <= lowWaterMark)
                     {
                         break;
                     }
 
-                    if (item.Key == keepId)
+                    var key = items[i].Key;
+                    if (key == keepId)
                     {
                         continue;
                     }
 
-                    TryRemove(item.Key);
+                    TryRemove(key);
                 }
             }
         }
@@ -146,12 +182,18 @@ namespace Playnite.Common
             return true;
         }
 
+        internal bool Contains(string id)
+        {
+            return cache.ContainsKey(id);
+        }
+
         public bool TryRemove(string id, out CacheItem item)
         {
             if (cache.TryRemove(id, out var cacheItem))
             {
                 item = cacheItem;
                 Interlocked.Add(ref currentSize, -cacheItem.Size);
+                ItemRemoved?.Invoke(id);
                 return true;
             }
             else
@@ -166,6 +208,7 @@ namespace Playnite.Common
             if (cache.TryRemove(id, out var cacheItem))
             {
                 Interlocked.Add(ref currentSize, -cacheItem.Size);
+                ItemRemoved?.Invoke(id);
                 return true;
             }
             else

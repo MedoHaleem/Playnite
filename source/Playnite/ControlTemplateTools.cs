@@ -5,6 +5,7 @@ using Playnite.SDK.Controls;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -16,6 +17,31 @@ namespace Playnite
     {
         private static readonly ILogger logger = LogManager.GetLogger();
 
+        private sealed class PluginControlDescriptor
+        {
+            public PluginUiElementSupport Support { get; }
+            public string ElementName { get; }
+            public string FullName { get; }
+
+            public PluginControlDescriptor(PluginUiElementSupport support, string elementName, string fullName)
+            {
+                Support = support;
+                ElementName = elementName;
+                FullName = fullName;
+            }
+        }
+
+        private sealed class ExtensionCountHolder
+        {
+            public int CustomElementCount;
+        }
+
+        private static readonly object cacheLock = new object();
+        private static readonly ConditionalWeakTable<ExtensionFactory, ConditionalWeakTable<ControlTemplate, PluginControlDescriptor[]>> templateCache =
+            new ConditionalWeakTable<ExtensionFactory, ConditionalWeakTable<ControlTemplate, PluginControlDescriptor[]>>();
+        private static readonly ConditionalWeakTable<ExtensionFactory, ExtensionCountHolder> extensionCountCache =
+            new ConditionalWeakTable<ExtensionFactory, ExtensionCountHolder>();
+
         public static void InitializePluginControls(
             ExtensionFactory extensions,
             ControlTemplate template,
@@ -24,53 +50,94 @@ namespace Playnite
             object contextSource,
             string contextPath)
         {
-            if (DesignerTools.IsInDesignMode)
+            if (DesignerTools.IsInDesignMode || extensions == null || template == null || templateParent == null)
             {
                 return;
             }
 
-            foreach (var p in extensions.CustomElementList)
+            var customElements = extensions.CustomElementList;
+            if (customElements == null || customElements.Count == 0)
             {
-                foreach (var elemName in p.ElementList)
-                {
-                    if (template.FindName($"{p.SourceName}_{elemName}", templateParent) is ContentControl elem)
-                    {
-                        Control plugControl = null;
-                        try
-                        {
-                            plugControl = p.Source.GetGameViewControl(new SDK.Plugins.GetGameViewControlArgs
-                            {
-                                Name = elemName,
-                                Mode = mode
-                            });
-                        }
-                        catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
-                        {
-                            logger.Error(e, $"Failed to get plugin control: {p.Source}.");
-                        }
+                return;
+            }
 
-                        if (plugControl == null)
+            PluginControlDescriptor[] descriptors;
+            lock (cacheLock)
+            {
+                var countHolder = extensionCountCache.GetOrCreateValue(extensions);
+                if (!templateCache.TryGetValue(extensions, out var byTemplate) || countHolder.CustomElementCount != customElements.Count)
+                {
+                    byTemplate = new ConditionalWeakTable<ControlTemplate, PluginControlDescriptor[]>();
+                    templateCache.Remove(extensions);
+                    templateCache.Add(extensions, byTemplate);
+                    countHolder.CustomElementCount = customElements.Count;
+                }
+
+                if (!byTemplate.TryGetValue(template, out descriptors))
+                {
+                    var discovered = new List<PluginControlDescriptor>();
+                    foreach (var p in customElements)
+                    {
+                        if (p?.ElementList == null)
                         {
                             continue;
                         }
 
-                        if (contextSource == null)
+                        foreach (var elemName in p.ElementList)
                         {
-                            BindingTools.SetBinding(plugControl,
-                                plugControl is PluginUserControl ? PluginUserControl.GameContextProperty : Control.DataContextProperty,
-                                contextPath);
+                            var fullName = $"{p.SourceName}_{elemName}";
+                            if (template.FindName(fullName, templateParent) is ContentControl)
+                            {
+                                discovered.Add(new PluginControlDescriptor(p, elemName, fullName));
+                            }
                         }
-                        else
-                        {
-                            BindingTools.SetBinding(plugControl,
-                                plugControl is PluginUserControl ? PluginUserControl.GameContextProperty : Control.DataContextProperty,
-                                contextSource,
-                                contextPath);
-                        }
-
-                        elem.Focusable = false;
-                        elem.Content = plugControl;
                     }
+
+                    descriptors = discovered.ToArray();
+                    byTemplate.Add(template, descriptors);
+                }
+            }
+
+            for (int i = 0; i < descriptors.Length; i++)
+            {
+                var desc = descriptors[i];
+                if (template.FindName(desc.FullName, templateParent) is ContentControl elem)
+                {
+                    Control plugControl = null;
+                    try
+                    {
+                        plugControl = desc.Support.Source.GetGameViewControl(new SDK.Plugins.GetGameViewControlArgs
+                        {
+                            Name = desc.ElementName,
+                            Mode = mode
+                        });
+                    }
+                    catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+                    {
+                        logger.Error(e, $"Failed to get plugin control: {desc.Support.Source}.");
+                    }
+
+                    if (plugControl == null)
+                    {
+                        continue;
+                    }
+
+                    if (contextSource == null)
+                    {
+                        BindingTools.SetBinding(plugControl,
+                            plugControl is PluginUserControl ? PluginUserControl.GameContextProperty : Control.DataContextProperty,
+                            contextPath);
+                    }
+                    else
+                    {
+                        BindingTools.SetBinding(plugControl,
+                            plugControl is PluginUserControl ? PluginUserControl.GameContextProperty : Control.DataContextProperty,
+                            contextSource,
+                            contextPath);
+                    }
+
+                    elem.Focusable = false;
+                    elem.Content = plugControl;
                 }
             }
         }

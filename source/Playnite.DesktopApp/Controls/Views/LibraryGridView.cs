@@ -9,6 +9,7 @@ using Playnite.ViewModels;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -28,6 +29,8 @@ namespace Playnite.DesktopApp.Controls.Views
 
         private readonly ItemsPanelTemplate groupItemsPanel;
         private readonly ItemsPanelTemplate standardItemsPanel;
+        private ScrollViewer listScrollViewer;
+        private long lastPrefetchTimestamp;
 
         static LibraryGridView()
         {
@@ -46,18 +49,104 @@ namespace Playnite.DesktopApp.Controls.Views
         {
             Loaded += LibraryGridView_Loaded;
             Unloaded += LibraryGridView_Unloaded;
+            groupItemsPanel = GetItemsPanelTemplate();
+            standardItemsPanel = GetItemsPanelTemplate();
         }
 
         private void LibraryGridView_Loaded(object sender, RoutedEventArgs e)
         {
-            mainModel.AppSettings.ViewSettings.PropertyChanged += ViewSettings_PropertyChanged;
-            mainModel.AppSettings.FilterSettings.FilterChanged += FilterSettings_FilterChanged;
+            if (mainModel?.AppSettings != null)
+            {
+                mainModel.AppSettings.ViewSettings.PropertyChanged += ViewSettings_PropertyChanged;
+                mainModel.AppSettings.FilterSettings.FilterChanged += FilterSettings_FilterChanged;
+            }
+
+            AttachScrollViewer();
         }
 
         private void LibraryGridView_Unloaded(object sender, RoutedEventArgs e)
         {
-            mainModel.AppSettings.ViewSettings.PropertyChanged -= ViewSettings_PropertyChanged;
-            mainModel.AppSettings.FilterSettings.FilterChanged -= FilterSettings_FilterChanged;
+            if (mainModel?.AppSettings != null)
+            {
+                mainModel.AppSettings.ViewSettings.PropertyChanged -= ViewSettings_PropertyChanged;
+                mainModel.AppSettings.FilterSettings.FilterChanged -= FilterSettings_FilterChanged;
+            }
+
+            DetachScrollViewer();
+        }
+
+        private void ListGames_Loaded(object sender, RoutedEventArgs e)
+        {
+            AttachScrollViewer();
+        }
+
+        private void AttachScrollViewer()
+        {
+            if (ListGames == null)
+            {
+                return;
+            }
+
+            var scrollViewer = ElementTreeHelper.FindVisualChildren<ScrollViewer>(ListGames).FirstOrDefault();
+            if (scrollViewer != null && !ReferenceEquals(listScrollViewer, scrollViewer))
+            {
+                DetachScrollViewer();
+                listScrollViewer = scrollViewer;
+                listScrollViewer.ScrollChanged += ListScrollViewer_ScrollChanged;
+            }
+        }
+
+        private void DetachScrollViewer()
+        {
+            if (listScrollViewer != null)
+            {
+                listScrollViewer.ScrollChanged -= ListScrollViewer_ScrollChanged;
+                listScrollViewer = null;
+            }
+        }
+
+        private void ListScrollViewer_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (mainModel?.AppSettings?.AsyncImageLoading != true ||
+                AsyncImageLoader.IsFastScrolling ||
+                e.VerticalChange == 0 ||
+                ListGames == null ||
+                ListGames.Items.Count == 0)
+            {
+                return;
+            }
+
+            var scrollViewer = sender as ScrollViewer;
+            if (scrollViewer == null || scrollViewer.ExtentHeight <= 0)
+            {
+                return;
+            }
+
+            var now = Stopwatch.GetTimestamp();
+            if ((now - lastPrefetchTimestamp) * 1000 / Stopwatch.Frequency < 50)
+            {
+                return;
+            }
+
+            lastPrefetchTimestamp = now;
+
+            var direction = e.VerticalChange > 0 ? 1 : -1;
+            var ratio = Math.Max(0.0, Math.Min(1.0, (scrollViewer.VerticalOffset + (direction > 0 ? scrollViewer.ViewportHeight : 0)) / scrollViewer.ExtentHeight));
+            var startIndex = (int)(ratio * ListGames.Items.Count);
+            const int prefetchAheadCount = 24;
+            for (int offset = 1; offset <= prefetchAheadCount; offset++)
+            {
+                int idx = startIndex + (offset * direction);
+                if (idx < 0 || idx >= ListGames.Items.Count)
+                {
+                    break;
+                }
+
+                if (ListGames.Items[idx] is GamesCollectionViewEntry entry && !entry.CoverImage.IsNullOrEmpty())
+                {
+                    AsyncImageLoader.PrefetchImage(entry.CoverImage, GamesCollectionViewEntry.GridViewCoverProperties, true);
+                }
+            }
         }
 
         private void ViewSettings_PropertyChanged(object sender, PropertyChangedEventArgs e)
@@ -69,6 +158,7 @@ namespace Playnite.DesktopApp.Controls.Views
 
             if (e.PropertyName == nameof(ViewSettings.GroupingOrder))
             {
+                AsyncImageLoader.ClearPrefetchQueue();
                 ListGames.ItemsPanel = GetItemsPanelTemplateCache();
                 var scrollViewer = ElementTreeHelper.FindVisualChildren< ScrollViewer>(ListGames).FirstOrDefault();
                 scrollViewer?.ScrollToTop();
@@ -82,6 +172,7 @@ namespace Playnite.DesktopApp.Controls.Views
                 return;
             }
 
+            AsyncImageLoader.ClearPrefetchQueue();
             var scrollViewer = ElementTreeHelper.FindVisualChildren<ScrollViewer>(ListGames).FirstOrDefault();
             scrollViewer?.ScrollToTop();
         }
@@ -108,9 +199,15 @@ namespace Playnite.DesktopApp.Controls.Views
                     mainModel.AppSettings,
                     $"{nameof(PlayniteSettings.GridViewListScrollOptions)}.{nameof(ScrollBehaviorOptions.SmoothEnabled)}");
 
+                VirtualizingPanel.SetCacheLengthUnit(ListGames, VirtualizationCacheLengthUnit.Page);
+                VirtualizingPanel.SetCacheLength(ListGames, new VirtualizationCacheLength(1, 1));
                 VirtualizingPanel.SetScrollUnit(ListGames, ScrollUnit.Pixel);
                 VirtualizingPanel.SetIsVirtualizingWhenGrouping(ListGames, true);
                 VirtualizingPanel.SetVirtualizationMode(ListGames, VirtualizationMode.Recycling);
+
+                ListGames.Loaded -= ListGames_Loaded;
+                ListGames.Loaded += ListGames_Loaded;
+                AttachScrollViewer();
             }
 
             if (ControlGameView != null)
@@ -156,7 +253,9 @@ namespace Playnite.DesktopApp.Controls.Views
             var templateDoc = new XDocument(
                 new XElement(pns + nameof(ItemsPanelTemplate),
                     new XElement(virtPanel + nameof(VirtualizingWrapPanel),
-                        new XAttribute(nameof(VirtualizingWrapPanel.SpacingMode), SpacingMode.StartAndEndOnly))));
+                        new XAttribute(nameof(VirtualizingWrapPanel.SpacingMode), SpacingMode.StartAndEndOnly),
+                        new XAttribute(nameof(VirtualizingWrapPanel.IsGridLayoutEnabled), true),
+                        new XAttribute(nameof(VirtualizingWrapPanel.AllowDifferentSizedItems), false))));
 
             return Xaml.FromString<ItemsPanelTemplate>(templateDoc.ToString());
         }

@@ -55,7 +55,7 @@ namespace System.Drawing.Imaging
                 return false;
             }
 
-            if (DpiScale?.Equals(other.DpiScale) == false)
+            if (!Nullable.Equals(DpiScale, other.DpiScale))
             {
                 return false;
             }
@@ -87,7 +87,16 @@ namespace System.Drawing.Imaging
 
         public override int GetHashCode()
         {
-            return base.GetHashCode();
+            unchecked
+            {
+                int hash = 17;
+                hash = hash * 31 + MaxDecodePixelWidth;
+                hash = hash * 31 + MaxDecodePixelHeight;
+                hash = hash * 31 + (DpiScale?.GetHashCode() ?? 0);
+                hash = hash * 31 + (Source != null ? StringComparer.Ordinal.GetHashCode(Source) : 0);
+                hash = hash * 31 + (int)Scaling;
+                return hash;
+            }
         }
 
         public static bool operator ==(BitmapLoadProperties obj1, BitmapLoadProperties obj2)
@@ -104,7 +113,7 @@ namespace System.Drawing.Imaging
 
         public static bool operator !=(BitmapLoadProperties obj1, BitmapLoadProperties obj2)
         {
-            return obj1?.Equals(obj2) == false;
+            return !(obj1 == obj2);
         }
 
         public override string ToString()
@@ -176,9 +185,9 @@ namespace System.Drawing.Imaging
         {
             try
             {
-                using (var fStream = FileSystem.OpenReadFileStreamSafe(imagePath))
+                using (var memStream = FileSystem.ReadFileToMemoryStreamSafe(imagePath))
                 {
-                    return BitmapFromStream(fStream, loadProperties);
+                    return BitmapFromStream(memStream, loadProperties);
                 }
             }
             catch (Exception e)
@@ -188,36 +197,45 @@ namespace System.Drawing.Imaging
             }
         }
 
+        private static bool MatchesAt(byte[] buffer, int offset, byte[] signature)
+        {
+            for (int i = 0; i < signature.Length; i++)
+            {
+                if (buffer[offset + i] != signature[i])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         public static bool IsFormatForImageMagickDecode(Stream stream)
         {
-            if (stream.Length < 12)
+            if (stream == null || !stream.CanSeek || stream.Length < 12)
                 return false;
 
-            // WEBP
-            stream.Seek(8, SeekOrigin.Begin);
-            var buffer = new byte[webpSig.Length];
-            stream.Read(buffer, 0, webpSig.Length);
-            if (buffer.SequenceEqual(webpSig))
-                return true;
-
-            // AVIF
-            stream.Seek(4, SeekOrigin.Begin);
-            buffer = new byte[avif1.Length];
-            stream.Read(buffer, 0, avif1.Length);
-            if (buffer.SequenceEqual(avif1))
-                return true;
-
-            if (buffer.SequenceEqual(avif2))
-                return true;
-
-            // JPEG XL
             stream.Seek(0, SeekOrigin.Begin);
-            buffer = new byte[jpegxl1.Length];
-            stream.Read(buffer, 0, jpegxl1.Length);
-            if (buffer.SequenceEqual(jpegxl1))
+            var buffer = new byte[12];
+            int totalRead = 0;
+            while (totalRead < 12)
+            {
+                int read = stream.Read(buffer, totalRead, 12 - totalRead);
+                if (read <= 0)
+                    return false;
+                totalRead += read;
+            }
+
+            // WEBP (bytes 8..11)
+            if (MatchesAt(buffer, 8, webpSig))
                 return true;
 
-            if (new ArraySegment<byte>(buffer, 0, jpegxl2.Length).SequenceEqual(jpegxl2))
+            // AVIF (bytes 4..11)
+            if (MatchesAt(buffer, 4, avif1) || MatchesAt(buffer, 4, avif2))
+                return true;
+
+            // JPEG XL (bytes 0..11 or 0..1)
+            if (MatchesAt(buffer, 0, jpegxl1) || MatchesAt(buffer, 0, jpegxl2))
                 return true;
 
             return false;
@@ -243,22 +261,29 @@ namespace System.Drawing.Imaging
 
         public static BitmapSource BitmapFromStreamImageMagick(Stream stream, BitmapLoadProperties loadProperties = null)
         {
-            // It doesn't look look we can decode images from ImageMagick at specific size for speed and memory gains.
-            // So loadProperties are ignored for now.
-            // https://github.com/dlemstra/Magick.NET/discussions/1824#discussioncomment-12810888
-            //var info = new MagickImageInfo(stream);
-
             stream.Seek(0, SeekOrigin.Begin);
             using (var mImage = new MagickImage(stream))
             {
+                if (loadProperties != null && loadProperties.Scaling != ImageLoadScaling.None)
+                {
+                    var targetW = loadProperties.DpiAwareMaxDecodePixelWidth;
+                    var targetH = loadProperties.DpiAwareMaxDecodePixelHeight;
+                    var widthConstrained = targetW > 0 && mImage.Width > (uint)targetW;
+                    var heightConstrained = targetH > 0 && mImage.Height > (uint)targetH;
+                    if (widthConstrained || heightConstrained)
+                    {
+                        uint resizeW = widthConstrained ? (uint)targetW : 0;
+                        uint resizeH = heightConstrained ? (uint)targetH : 0;
+                        mImage.Thumbnail(resizeW, resizeH);
+                    }
+                }
+
                 var image = mImage.ToBitmapSource();
                 image.Freeze();
                 return image;
             }
         }
 
-        // TODO: Modify scaling to scale by both axies.
-        // This will currently work properly only if load properties force only width or height, not both.
         public static BitmapSource BitmapFromStream(Stream stream, BitmapLoadProperties loadProperties = null)
         {
             // Have to call .Freeze() on sources created here otherwise images decoded from non-UI
@@ -270,80 +295,93 @@ namespace System.Drawing.Imaging
                 if (IsFormatForImageMagickDecode(stream))
                     return BitmapFromStreamImageMagick(stream, loadProperties);
 
-                stream.Seek(0, SeekOrigin.Begin);
-                var properties = Images.GetImageProperties(stream);
-                var aspect = new AspectRatio(properties.Width, properties.Height);
-                stream.Seek(0, SeekOrigin.Begin);
+                MemoryStream tempStream = null;
+                var needsScalingCheck = loadProperties != null
+                    && loadProperties.Scaling != ImageLoadScaling.None
+                    && (loadProperties.MaxDecodePixelWidth > 0 || loadProperties.MaxDecodePixelHeight > 0);
+
                 var bitmap = new BitmapImage();
                 bitmap.BeginInit();
-                MemoryStream tempStream = null;
-                var shouldRescale = false;
 
-                if ((loadProperties?.MaxDecodePixelWidth > 0 && properties?.Width > loadProperties?.MaxDecodePixelWidth) ||
-                    (loadProperties?.MaxDecodePixelHeight > 0 && properties?.Height > loadProperties?.MaxDecodePixelHeight))
+                if (needsScalingCheck)
                 {
-                    shouldRescale = true;
-                }
-
-                if (loadProperties?.Scaling == ImageLoadScaling.None)
-                {
-                    shouldRescale = false;
-                }
-
-                if (shouldRescale)
-                {
-                    if (loadProperties?.Scaling == ImageLoadScaling.BitmapDotNet)
+                    int imgWidth;
+                    int imgHeight;
+                    if (!Images.TryReadImageDimensionsFast(stream, out imgWidth, out imgHeight))
                     {
-                        if (loadProperties?.MaxDecodePixelWidth > 0 && properties?.Width > loadProperties?.MaxDecodePixelWidth)
-                        {
-                            bitmap.DecodePixelWidth = loadProperties.DpiAwareMaxDecodePixelWidth;
-                        }
+                        stream.Seek(0, SeekOrigin.Begin);
+                        var properties = Images.GetImageProperties(stream);
+                        imgWidth = properties.Width;
+                        imgHeight = properties.Height;
+                    }
 
-                        if (loadProperties?.MaxDecodePixelHeight > 0 && properties?.Height > loadProperties?.MaxDecodePixelHeight)
-                        {
-                            bitmap.DecodePixelHeight = loadProperties.DpiAwareMaxDecodePixelHeight;
-                        }
+                    var targetW = loadProperties.DpiAwareMaxDecodePixelWidth;
+                    var targetH = loadProperties.DpiAwareMaxDecodePixelHeight;
+                    var widthConstrained = targetW > 0 && imgWidth > targetW;
+                    var heightConstrained = targetH > 0 && imgHeight > targetH;
 
-                        if (bitmap.DecodePixelHeight != 0 && bitmap.DecodePixelWidth == 0)
+                    if (widthConstrained || heightConstrained)
+                    {
+                        if (loadProperties.Scaling == ImageLoadScaling.BitmapDotNet)
                         {
-                            bitmap.DecodePixelWidth = (int)Math.Round(aspect.GetWidth(bitmap.DecodePixelHeight));
+                            if (widthConstrained && heightConstrained)
+                            {
+                                if ((double)targetW / imgWidth <= (double)targetH / imgHeight)
+                                {
+                                    bitmap.DecodePixelWidth = targetW;
+                                }
+                                else
+                                {
+                                    bitmap.DecodePixelHeight = targetH;
+                                }
+                            }
+                            else if (widthConstrained)
+                            {
+                                bitmap.DecodePixelWidth = targetW;
+                            }
+                            else
+                            {
+                                bitmap.DecodePixelHeight = targetH;
+                            }
                         }
-                        else if (bitmap.DecodePixelWidth != 0 && bitmap.DecodePixelHeight == 0)
+                        else if (loadProperties.Scaling == ImageLoadScaling.Custom)
                         {
-                            bitmap.DecodePixelHeight = (int)Math.Round(aspect.GetHeight(bitmap.DecodePixelWidth));
+                            var settings = new ProcessImageSettings
+                            {
+                                SaveFormat = FileFormat.Bmp,
+                                Sharpen = false
+                            };
+
+                            if (widthConstrained)
+                            {
+                                settings.Width = targetW;
+                            }
+
+                            if (heightConstrained)
+                            {
+                                settings.Height = targetH;
+                            }
+
+                            stream.Seek(0, SeekOrigin.Begin);
+                            tempStream = new MemoryStream();
+                            // MagicImage can't run on UI thread.
+                            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+                            {
+                                Task.Run(() => MagicImageProcessor.ProcessImage(stream, tempStream, settings)).Wait();
+                            }
+                            else
+                            {
+                                MagicImageProcessor.ProcessImage(stream, tempStream, settings);
+                            }
+
+                            tempStream.Seek(0, SeekOrigin.Begin);
                         }
                     }
-                    else if (loadProperties?.Scaling == ImageLoadScaling.Custom)
-                    {
-                        var settings = new ProcessImageSettings
-                        {
-                            SaveFormat = FileFormat.Bmp,
-                            Sharpen = false
-                        };
+                }
 
-                        if (loadProperties.MaxDecodePixelWidth > 0 && properties?.Width > loadProperties?.MaxDecodePixelWidth)
-                        {
-                            settings.Width = loadProperties.DpiAwareMaxDecodePixelWidth;
-                        }
-
-                        if (loadProperties.MaxDecodePixelHeight > 0 && properties?.Height > loadProperties?.MaxDecodePixelHeight)
-                        {
-                            settings.Height = loadProperties.DpiAwareMaxDecodePixelHeight;
-                        }
-
-                        tempStream = new MemoryStream();
-                        // MagicImage can't run on UI thread.
-                        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
-                        {
-                            Task.Run(() => MagicImageProcessor.ProcessImage(stream, tempStream, settings)).Wait();
-                        }
-                        else
-                        {
-                            MagicImageProcessor.ProcessImage(stream, tempStream, settings);
-                        }
-
-                        tempStream.Seek(0, SeekOrigin.Begin);
-                    }
+                if (tempStream == null)
+                {
+                    stream.Seek(0, SeekOrigin.Begin);
                 }
 
                 bitmap.StreamSource = tempStream ?? stream;

@@ -992,24 +992,34 @@ namespace Playnite.Database
         {
             CheckDbState();
             var filePath = GetFullFilePath(dbPath);
-            if (!File.Exists(filePath))
-            {
-                return null;
-            }
+            MemoryStream memStream = null;
 
             try
             {
                 lock (GetFileLock(dbPath))
                 {
-                    using (var fStream = FileSystem.OpenReadFileStreamSafe(filePath))
+                    try
                     {
-                        return BitmapExtensions.BitmapFromStream(fStream, loadProperties);
+                        memStream = FileSystem.ReadFileToMemoryStreamSafe(filePath);
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        return null;
+                    }
+                    catch (DirectoryNotFoundException)
+                    {
+                        return null;
                     }
                 }
             }
             finally
             {
                 ReleaseFileLock(dbPath);
+            }
+
+            using (memStream)
+            {
+                return BitmapExtensions.BitmapFromStream(memStream, loadProperties);
             }
         }
 

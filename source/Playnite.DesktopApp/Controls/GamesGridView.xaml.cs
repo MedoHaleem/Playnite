@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
@@ -357,6 +358,29 @@ namespace Playnite.DesktopApp.Controls
             }
 
             return column;
+        }
+
+        private void GridItem_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            if (sender is ListViewItem item && item.ContextMenu == null)
+            {
+                var menu = new GameMenu { ShowStartSection = true };
+                BindingOperations.SetBinding(
+                    menu,
+                    ContextMenu.DataContextProperty,
+                    new Binding(nameof(ListView.SelectedItems))
+                    {
+                        Source = GridGames,
+                        Mode = BindingMode.OneWay
+                    });
+                item.ContextMenu = menu;
+                menu.PlacementTarget = item;
+                menu.Placement = (e.CursorLeft < 0 && e.CursorTop < 0)
+                    ? PlacementMode.Center
+                    : PlacementMode.MousePoint;
+                menu.IsOpen = true;
+                e.Handled = true;
+            }
         }
 
         private void GridGames_SelectionChanged(object sender, SelectionChangedEventArgs e)

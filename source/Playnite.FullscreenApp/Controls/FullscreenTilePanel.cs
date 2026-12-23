@@ -1,14 +1,17 @@
-﻿using Playnite.Common;
+﻿using Playnite.Behaviors;
+using Playnite.Common;
 using Playnite.SDK;
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 
@@ -215,14 +218,35 @@ namespace Playnite.FullscreenApp.Controls
             typeof(FullscreenTilePanel),
             new FrameworkPropertyMetadata(10, OnLayoutPropertyChanged));
 
-        // This has to be lower than key delay from ListBoxEx, because layout will get desynced otherwise.
-        // TODO: fix the desync.
         public static TimeSpan AnimationLength { get; set; } = new(0, 0, 0, 0, 140);
-        private readonly DoubleAnimation scrollAnimation = new DoubleAnimation();
+        private readonly ScrollVelocityTracker velocityTracker = new ScrollVelocityTracker();
+        private bool isAnimating;
+        private bool isRenderingSubscribed;
+        private DependencyProperty animatingProperty;
+        private double targetOffset;
+        private double animationDurationSeconds;
+        private long lastRenderTicks;
+
+        // Offsets where the list is going to be once currently running animation ends.
+        // Scrolling and visibility checks have to use these. The animation usually doesn't end before next input comes in
+        // and starting from the current offset would leave the list misaligned with its rows, more with every other input.
+        private double FinalHorizontalOffset => isAnimating && animatingProperty == HorizontalOffsetProperty ?
+            ClampOffset(targetOffset, extent.Width, viewport.Width) :
+            offset.X;
+        private double FinalVerticalOffset => isAnimating && animatingProperty == VerticalOffsetProperty ?
+            ClampOffset(targetOffset, extent.Height, viewport.Height) :
+            offset.Y;
 
         public FullscreenTilePanel() : base()
         {
             RenderTransform = trans;
+            Unloaded += FullscreenTilePanel_Unloaded;
+        }
+
+        private void FullscreenTilePanel_Unloaded(object sender, RoutedEventArgs e)
+        {
+            StopScrollAnimation();
+            velocityTracker.Reset();
         }
 
         private static void OnLayoutPropertyChanged(DependencyObject obj, DependencyPropertyChangedEventArgs e)
@@ -379,10 +403,10 @@ namespace Playnite.FullscreenApp.Controls
                     firstIndex = 0;
                 }
 
-                lastIndex = (previousColumns * computedRows) + (computedRows * (Columns + 1)) - 1;
+                lastIndex = (previousColumns * computedRows) + (computedRows * (Columns + 1)) - 1 + computedRows;
                 if (lastIndex >= itemCount)
                 {
-                    lastIndex = itemCount;
+                    lastIndex = itemCount - 1;
                 }
             }
             else
@@ -394,10 +418,10 @@ namespace Playnite.FullscreenApp.Controls
                     firstIndex = 0;
                 }
 
-                lastIndex = (previousRows * computedColumns) + (computedColumns * (Rows + 1)) - 1;
+                lastIndex = (previousRows * computedColumns) + (computedColumns * (Rows + 1)) - 1 + computedColumns;
                 if (lastIndex >= itemCount)
                 {
-                    lastIndex = itemCount;
+                    lastIndex = itemCount - 1;
                 }
             }
         }
@@ -409,12 +433,12 @@ namespace Playnite.FullscreenApp.Controls
                 GeneratorPosition childGeneratorPos = new GeneratorPosition(i, 0);
                 int itemIndex = generator.IndexFromGeneratorPosition(childGeneratorPos);
                 var child = InternalChildren[i];
-                if ((itemIndex < firstIndex || itemIndex > lastIndex) && itemIndex > 0)
+                if ((itemIndex < firstIndex || itemIndex > lastIndex) && itemIndex >= 0)
                 {
                     generator.Recycle(childGeneratorPos, 1);
                     RemoveInternalChildRange(i, 1);
                 }
-                else if (child.ToString().Contains("{DisconnectedItem}"))
+                else if (child is FrameworkElement fe && ReferenceEquals(fe.DataContext, BindingOperations.DisconnectedSource))
                 {
                     try
                     {
@@ -593,14 +617,76 @@ namespace Playnite.FullscreenApp.Controls
 
         public void BeginAnimation(double from, double to, TimeSpan speed, DependencyProperty property)
         {
-            scrollAnimation.From = from;
-            scrollAnimation.To = to;
-            scrollAnimation.Duration = new Duration(speed);
-            BeginAnimation(property, scrollAnimation);
+            targetOffset = to;
+            animatingProperty = property;
+            animationDurationSeconds = speed.TotalSeconds;
+            if (!isRenderingSubscribed)
+            {
+                lastRenderTicks = Stopwatch.GetTimestamp();
+                CompositionTarget.Rendering += OnRendering;
+                isRenderingSubscribed = true;
+            }
+
+            isAnimating = true;
+        }
+
+        private static double ClampOffset(double value, double extentSize, double viewportSize)
+        {
+            return Math.Max(0, Math.Min(value, Math.Max(0, extentSize - viewportSize)));
+        }
+
+        private void StopScrollAnimation()
+        {
+            isAnimating = false;
+            animatingProperty = null;
+            if (isRenderingSubscribed)
+            {
+                CompositionTarget.Rendering -= OnRendering;
+                isRenderingSubscribed = false;
+            }
+        }
+
+        private void OnRendering(object sender, EventArgs e)
+        {
+            if (!isAnimating || animatingProperty == null)
+            {
+                StopScrollAnimation();
+                return;
+            }
+
+            long now = Stopwatch.GetTimestamp();
+            double dt = (double)(now - lastRenderTicks) / Stopwatch.Frequency;
+            lastRenderTicks = now;
+
+            if (animatingProperty == VerticalOffsetProperty)
+            {
+                double clampedTarget = FinalVerticalOffset;
+                double next = ScrollViewerBehaviours.ComputeSmoothScrollStep(offset.Y, clampedTarget, dt, animationDurationSeconds);
+                SetVerticalOffset(next);
+                if (Math.Abs(clampedTarget - next) < 0.5)
+                {
+                    StopScrollAnimation();
+                }
+            }
+            else if (animatingProperty == HorizontalOffsetProperty)
+            {
+                double clampedTarget = FinalHorizontalOffset;
+                double next = ScrollViewerBehaviours.ComputeSmoothScrollStep(offset.X, clampedTarget, dt, animationDurationSeconds);
+                SetHorizontalOffset(next);
+                if (Math.Abs(clampedTarget - next) < 0.5)
+                {
+                    StopScrollAnimation();
+                }
+            }
+            else
+            {
+                StopScrollAnimation();
+            }
         }
 
         public void SetHorizontalOffset(double newOffset)
         {
+            var prevOffset = offset.X;
             if (newOffset < 0 || viewport.Width >= extent.Width)
             {
                 newOffset = 0;
@@ -617,10 +703,18 @@ namespace Playnite.FullscreenApp.Controls
             trans.X = -newOffset;
             ScrollOwner?.InvalidateScrollInfo();
             InvalidateMeasure();
+
+            var delta = newOffset - prevOffset;
+            if (delta != 0)
+            {
+                var velocity = velocityTracker.RecordScroll(delta);
+                AsyncImageLoader.NotifyScrollVelocity(velocity);
+            }
         }
 
         public void SetVerticalOffset(double newOffset)
         {
+            var prevOffset = offset.Y;
             if (newOffset < 0 || viewport.Height >= extent.Height)
             {
                 newOffset = 0;
@@ -637,10 +731,18 @@ namespace Playnite.FullscreenApp.Controls
             trans.Y = -newOffset;
             ScrollOwner?.InvalidateScrollInfo();
             InvalidateMeasure();
+
+            var delta = newOffset - prevOffset;
+            if (delta != 0)
+            {
+                var velocity = velocityTracker.RecordScroll(delta);
+                AsyncImageLoader.NotifyScrollVelocity(velocity);
+            }
         }
 
         public void ScrollToItem(object item)
         {
+            StopScrollAnimation();
             var index = itemsControl.Items.IndexOf(item);
             var itemRect = GetItemRect(index);
             if (UseHorizontalLayout)
@@ -664,7 +766,7 @@ namespace Playnite.FullscreenApp.Controls
             var itemRect = GetItemRect(index);
             if (UseHorizontalLayout)
             {
-                var movedViewport = new Rect(offset.X, 0, offset.X + viewport.Width, 0);
+                var movedViewport = new Rect(FinalHorizontalOffset, 0, FinalHorizontalOffset + viewport.Width, 0);
                 if (itemRect.X > movedViewport.X && itemRect.X + itemWidth < movedViewport.Width)
                 {
                     return rectangle;
@@ -682,7 +784,7 @@ namespace Playnite.FullscreenApp.Controls
             }
             else
             {
-                var movedViewport = new Rect(0, offset.Y, 0, offset.Y + viewport.Height);
+                var movedViewport = new Rect(0, FinalVerticalOffset, 0, FinalVerticalOffset + viewport.Height);
                 if (itemRect.Y > movedViewport.Y && itemRect.Y + itemHeight < movedViewport.Height)
                 {
                     return rectangle;
@@ -706,7 +808,7 @@ namespace Playnite.FullscreenApp.Controls
         {
             if (SmoothScrollEnabled)
             {
-                BeginAnimation(HorizontalOffset, HorizontalOffset - itemWidth, AnimationLength, HorizontalOffsetProperty);
+                BeginAnimation(HorizontalOffset, FinalHorizontalOffset - itemWidth, AnimationLength, HorizontalOffsetProperty);
             }
             else
             {
@@ -718,7 +820,7 @@ namespace Playnite.FullscreenApp.Controls
         {
             if (SmoothScrollEnabled)
             {
-                BeginAnimation(HorizontalOffset, HorizontalOffset + itemWidth, AnimationLength, HorizontalOffsetProperty);
+                BeginAnimation(HorizontalOffset, FinalHorizontalOffset + itemWidth, AnimationLength, HorizontalOffsetProperty);
             }
             else
             {
@@ -730,7 +832,7 @@ namespace Playnite.FullscreenApp.Controls
         {
             if (SmoothScrollEnabled)
             {
-                BeginAnimation(VerticalOffset, VerticalOffset - itemHeight, AnimationLength, VerticalOffsetProperty);
+                BeginAnimation(VerticalOffset, FinalVerticalOffset - itemHeight, AnimationLength, VerticalOffsetProperty);
             }
             else
             {
@@ -742,7 +844,7 @@ namespace Playnite.FullscreenApp.Controls
         {
             if (SmoothScrollEnabled)
             {
-                BeginAnimation(VerticalOffset, VerticalOffset + itemHeight, AnimationLength, VerticalOffsetProperty);
+                BeginAnimation(VerticalOffset, FinalVerticalOffset + itemHeight, AnimationLength, VerticalOffsetProperty);
             }
             else
             {
@@ -768,12 +870,16 @@ namespace Playnite.FullscreenApp.Controls
 
         public void PageLeft()
         {
-            SetHorizontalOffset(HorizontalOffset - (itemWidth * Columns));
+            var currentOffset = FinalHorizontalOffset;
+            StopScrollAnimation();
+            SetHorizontalOffset(currentOffset - (itemWidth * Columns));
         }
 
         public void PageRight()
         {
-            SetHorizontalOffset(HorizontalOffset + (itemWidth * Columns));
+            var currentOffset = FinalHorizontalOffset;
+            StopScrollAnimation();
+            SetHorizontalOffset(currentOffset + (itemWidth * Columns));
         }
 
         public void PageUp()
@@ -784,7 +890,9 @@ namespace Playnite.FullscreenApp.Controls
             }
             else
             {
-                SetVerticalOffset(VerticalOffset - (itemHeight * Rows));
+                var currentOffset = FinalVerticalOffset;
+                StopScrollAnimation();
+                SetVerticalOffset(currentOffset - (itemHeight * Rows));
             }
         }
 
@@ -796,7 +904,9 @@ namespace Playnite.FullscreenApp.Controls
             }
             else
             {
-                SetVerticalOffset(VerticalOffset + (itemHeight * Rows));
+                var currentOffset = FinalVerticalOffset;
+                StopScrollAnimation();
+                SetVerticalOffset(currentOffset + (itemHeight * Rows));
             }
         }
 

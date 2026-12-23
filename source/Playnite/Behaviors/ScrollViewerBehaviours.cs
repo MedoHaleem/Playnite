@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -11,9 +12,87 @@ using System.Windows.Media.Animation;
 
 namespace Playnite.Behaviors
 {
+    public sealed class ScrollVelocityTracker
+    {
+        private const double IdleResetThresholdSeconds = 0.25;
+        private long lastTimestampTicks;
+        private bool hasTimestamp;
+
+        public double VelocityPixelsPerSecond { get; private set; }
+        public int ScrollDirection { get; private set; }
+
+        public double RecordScroll(double deltaOffset, double elapsedSeconds)
+        {
+            if (deltaOffset == 0)
+            {
+                VelocityPixelsPerSecond = 0;
+                ScrollDirection = 0;
+                return 0;
+            }
+
+            if (elapsedSeconds > IdleResetThresholdSeconds)
+            {
+                VelocityPixelsPerSecond = 0;
+                ScrollDirection = 0;
+                return 0;
+            }
+
+            if (elapsedSeconds <= 0)
+            {
+                ScrollDirection = deltaOffset > 0 ? 1 : -1;
+                return VelocityPixelsPerSecond;
+            }
+
+            VelocityPixelsPerSecond = deltaOffset / elapsedSeconds;
+            ScrollDirection = deltaOffset > 0 ? 1 : -1;
+            return VelocityPixelsPerSecond;
+        }
+
+        public double RecordScroll(double deltaOffset)
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (!hasTimestamp)
+            {
+                lastTimestampTicks = now;
+                hasTimestamp = true;
+                if (deltaOffset == 0)
+                {
+                    VelocityPixelsPerSecond = 0;
+                    ScrollDirection = 0;
+                }
+                else
+                {
+                    ScrollDirection = deltaOffset > 0 ? 1 : -1;
+                }
+
+                return VelocityPixelsPerSecond;
+            }
+
+            double dt = (double)(now - lastTimestampTicks) / Stopwatch.Frequency;
+            lastTimestampTicks = now;
+            return RecordScroll(deltaOffset, dt);
+        }
+
+        public void Reset()
+        {
+            lastTimestampTicks = 0;
+            hasTimestamp = false;
+            VelocityPixelsPerSecond = 0;
+            ScrollDirection = 0;
+        }
+    }
+
     public class ScrollAnimationData
     {
         private readonly ScrollViewer scroller;
+        private readonly ScrollVelocityTracker velocityTracker = new ScrollVelocityTracker();
+        private double durationSeconds;
+        private long lastRenderTicks;
+        private double lastAppliedOffset;
+        private bool hasAppliedOffset;
+        private bool isRenderingSubscribed;
+        private bool isScrollChangedSubscribed;
+        private bool isLifecycleSubscribed;
 
         public bool IsAnimating { get; private set; }
         public FrameworkElement ScrollOwner { get; set; }
@@ -26,28 +105,167 @@ namespace Playnite.Behaviors
             this.scroller = scroller;
             ScrollOwner = owner;
             Animation = new DoubleAnimation();
-            Animation.Completed += Storyboard_Completed;
         }
 
-        private void Storyboard_Completed(object sender, EventArgs e)
+        internal void Hook()
         {
-            IsAnimating = false;
-            TargetOffset = scroller.VerticalOffset;
+            if (scroller == null)
+            {
+                return;
+            }
+
+            if (!isScrollChangedSubscribed)
+            {
+                scroller.ScrollChanged += Scroller_ScrollChanged;
+                isScrollChangedSubscribed = true;
+            }
+
+            if (!isLifecycleSubscribed)
+            {
+                scroller.Loaded += Scroller_Loaded;
+                scroller.Unloaded += Scroller_Unloaded;
+                isLifecycleSubscribed = true;
+            }
+        }
+
+        internal void Unhook()
+        {
+            StopAnimation();
+            velocityTracker.Reset();
+
+            if (scroller != null)
+            {
+                if (isScrollChangedSubscribed)
+                {
+                    scroller.ScrollChanged -= Scroller_ScrollChanged;
+                    isScrollChangedSubscribed = false;
+                }
+
+                if (isLifecycleSubscribed)
+                {
+                    scroller.Loaded -= Scroller_Loaded;
+                    scroller.Unloaded -= Scroller_Unloaded;
+                    isLifecycleSubscribed = false;
+                }
+            }
+        }
+
+        private void Scroller_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (scroller != null && !isScrollChangedSubscribed && ReferenceEquals(ScrollViewerBehaviours.GetScrollData(scroller), this))
+            {
+                scroller.ScrollChanged += Scroller_ScrollChanged;
+                isScrollChangedSubscribed = true;
+            }
+        }
+
+        private void Scroller_Unloaded(object sender, RoutedEventArgs e)
+        {
+            StopAnimation();
+            velocityTracker.Reset();
+
+            if (scroller != null && isScrollChangedSubscribed)
+            {
+                scroller.ScrollChanged -= Scroller_ScrollChanged;
+                isScrollChangedSubscribed = false;
+            }
+        }
+
+        private void Scroller_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (Math.Abs(e.VerticalChange) > 0)
+            {
+                if (IsAnimating && hasAppliedOffset && Math.Abs(e.VerticalOffset - lastAppliedOffset) > 1.0)
+                {
+                    StopAnimation();
+                    TargetOffset = e.VerticalOffset;
+                }
+
+                var velocity = velocityTracker.RecordScroll(e.VerticalChange);
+                AsyncImageLoader.NotifyScrollVelocity(velocity);
+            }
         }
 
         public void BeginAnimation(double to, TimeSpan speed)
         {
+            if (scroller == null)
+            {
+                return;
+            }
+
             TargetOffset = to;
-            Animation.From = scroller.VerticalOffset;
-            Animation.To = TargetOffset;
-            Animation.Duration = new Duration(speed);
-            scroller.BeginAnimation(ScrollViewerBehaviours.VerticalOffsetProperty, Animation);
+            durationSeconds = speed.TotalSeconds;
+            if (!isRenderingSubscribed)
+            {
+                lastRenderTicks = Stopwatch.GetTimestamp();
+                lastAppliedOffset = scroller.VerticalOffset;
+                hasAppliedOffset = true;
+                CompositionTarget.Rendering += OnRendering;
+                isRenderingSubscribed = true;
+            }
+
             IsAnimating = true;
+        }
+
+        private void StopAnimation()
+        {
+            IsAnimating = false;
+            hasAppliedOffset = false;
+            if (isRenderingSubscribed)
+            {
+                CompositionTarget.Rendering -= OnRendering;
+                isRenderingSubscribed = false;
+            }
+        }
+
+        private void OnRendering(object sender, EventArgs e)
+        {
+            if (!IsAnimating || scroller == null)
+            {
+                StopAnimation();
+                return;
+            }
+
+            long now = Stopwatch.GetTimestamp();
+            double dt = (double)(now - lastRenderTicks) / Stopwatch.Frequency;
+            lastRenderTicks = now;
+
+            double current = scroller.VerticalOffset;
+            double target = Math.Max(0, Math.Min(TargetOffset, scroller.ScrollableHeight));
+            double next = ScrollViewerBehaviours.ComputeSmoothScrollStep(current, target, dt, durationSeconds);
+
+            lastAppliedOffset = next;
+            hasAppliedOffset = true;
+            scroller.ScrollToVerticalOffset(next);
+
+            if (Math.Abs(target - next) < 0.5)
+            {
+                TargetOffset = target;
+                StopAnimation();
+            }
         }
     }
 
     public class ScrollViewerBehaviours
     {
+        public static double ComputeSmoothScrollStep(double current, double target, double dtSeconds, double durationSeconds)
+        {
+            if (Math.Abs(target - current) < 0.5 || durationSeconds <= 0)
+            {
+                return target;
+            }
+
+            var dt = Math.Min(Math.Max(dtSeconds, 0.001), 0.05);
+            var tau = Math.Max(0.015, durationSeconds * 0.28);
+            var alpha = 1.0 - Math.Exp(-dt / tau);
+            var next = current + (target - current) * alpha;
+            if (Math.Abs(target - next) < 0.5)
+            {
+                return target;
+            }
+
+            return next;
+        }
         // ---------------- VerticalOffset
         // This is "internal" property only, should NOT be used in any other place.
         public static DependencyProperty ScrollDataProperty = DependencyProperty.RegisterAttached(
@@ -203,15 +421,24 @@ namespace Playnite.Behaviors
 
         private static void SetScrollerEvents(FrameworkElement owner, ScrollViewer scroller, bool hook)
         {
+            var existing = GetScrollData(scroller);
+            if (existing != null)
+            {
+                existing.Unhook();
+            }
+
+            scroller.PreviewMouseWheel -= PreviewMouseWheel;
+
             if (hook)
             {
-                SetScrollData(scroller, new ScrollAnimationData(scroller, owner));
+                var data = new ScrollAnimationData(scroller, owner);
+                SetScrollData(scroller, data);
+                data.Hook();
                 scroller.PreviewMouseWheel += PreviewMouseWheel;
             }
             else
             {
                 SetScrollData(scroller, null);
-                scroller.PreviewMouseWheel -= PreviewMouseWheel;
             }
         }
 
@@ -222,10 +449,15 @@ namespace Playnite.Behaviors
                 return;
             }
 
-            var mouseDelta = (double)e.Delta;
-            var scrollData = GetScrollData(sender as FrameworkElement);
-            var sensitivity = GetSensitivity(scrollData.ScrollOwner);
             var scroll = sender as ScrollViewer;
+            var scrollData = GetScrollData(scroll);
+            if (scroll == null || scrollData == null)
+            {
+                return;
+            }
+
+            var mouseDelta = (double)e.Delta;
+            var sensitivity = GetSensitivity(scrollData.ScrollOwner);
             if (scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible)
             {
                 return;

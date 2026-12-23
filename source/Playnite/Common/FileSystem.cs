@@ -242,11 +242,61 @@ namespace Playnite.Common
             {
                 try
                 {
-                    return new FileStream(path, FileMode.Open, FileAccess.Read);
+                    return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.SequentialScan);
+                }
+                catch (FileNotFoundException)
+                {
+                    throw;
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    throw;
                 }
                 catch (IOException exc)
                 {
                     logger.Debug($"Can't open read file stream, trying again. {path}");
+                    ioException = exc;
+                    Task.Delay(500).Wait();
+                }
+            }
+
+            throw new IOException($"Failed to read {path}", ioException);
+        }
+
+        public static MemoryStream ReadFileToMemoryStreamSafe(string path, int retryAttempts = 5)
+        {
+            path = Paths.FixPathLength(path);
+            IOException ioException = null;
+            for (int i = 0; i < retryAttempts; i++)
+            {
+                MemoryStream memStream = null;
+                try
+                {
+                    using (var fileStream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.SequentialScan))
+                    {
+                        var length = fileStream.CanSeek ? fileStream.Length : 0;
+                        memStream = length > 0 && length <= int.MaxValue
+                            ? new MemoryStream((int)length)
+                            : new MemoryStream();
+                        fileStream.CopyTo(memStream, 65536);
+                        memStream.Position = 0;
+                        return memStream;
+                    }
+                }
+                catch (FileNotFoundException)
+                {
+                    memStream?.Dispose();
+                    throw;
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    memStream?.Dispose();
+                    throw;
+                }
+                catch (IOException exc)
+                {
+                    memStream?.Dispose();
+                    logger.Debug($"Can't read file to memory stream, trying again. {path}");
                     ioException = exc;
                     Task.Delay(500).Wait();
                 }

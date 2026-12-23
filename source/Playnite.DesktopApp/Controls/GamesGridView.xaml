@@ -57,10 +57,10 @@
                    RenderOptions.BitmapScalingMode="HighQuality">
                 <Image.Source>
                     <PriorityBinding>
-                        <Binding Path="IconObjectCached" Mode="OneWay" 
+                        <Binding Path="DetailsListIconObjectCached" Mode="OneWay" 
                                  IsAsync="{pmrk:Settings AsyncImageLoading, DirectValue=True}"
                                  Converter="{StaticResource NullToDependencyPropertyUnsetConverter}" />
-                        <Binding Path="DefaultIconObjectCached" Mode="OneWay" />
+                        <Binding Path="DefaultDetailsListIconObjectCached" Mode="OneWay" />
                     </PriorityBinding>
                 </Image.Source>
             </Image>
@@ -419,12 +419,11 @@
               DataContext="{Binding AppSettings.ViewSettings, RelativeSource={RelativeSource AncestorType=UserControl}}"
               ItemsSource="{Binding ItemsSource, RelativeSource={RelativeSource AncestorType=UserControl}}"
               VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.IsVirtualizingWhenGrouping="True"
-              VirtualizingPanel.CacheLengthUnit="Item" VirtualizingPanel.CacheLength="5"
+              VirtualizingPanel.CacheLengthUnit="Page" VirtualizingPanel.CacheLength="1,1"
               VirtualizingPanel.ScrollUnit="Pixel"
               pbeh:ScrollToSelectedBehavior.Enabled="True">
         <ListView.Resources>
             <p:BindingProxy x:Key="SettingsProxy" Data="{Binding}" />
-            <p:BindingProxy x:Key="GridGamesProxy" Data="{Binding ElementName=GridGames}" />
         </ListView.Resources>
         <ListView.InputBindings>
             <KeyBinding Command="{Binding Data.EditSelectedGamesCommand, Source={StaticResource MainProxy}}"
@@ -439,12 +438,7 @@
         </ListView.InputBindings>
         <ListView.ItemContainerStyle>
             <Style TargetType="{x:Type ListViewItem}" BasedOn="{StaticResource {x:Type ListViewItem}}">
-                <Setter Property="ContextMenu">
-                    <Setter.Value>
-                        <pc:GameMenu DataContext="{Binding Data.SelectedItems, Source={StaticResource GridGamesProxy}}"
-                                     ShowStartSection="True"/>
-                    </Setter.Value>
-                </Setter>
+                <EventSetter Event="ContextMenuOpening" Handler="GridItem_ContextMenuOpening" />
                 <EventSetter Event="MouseDoubleClick" Handler="Grid_MouseDoubleClick" />
                 <Style.Triggers>
                     <MultiDataTrigger>

@@ -17,18 +17,6 @@ namespace System.Drawing
 {
     public static class IconExtension
     {
-        public static byte[] ToByteArray(this Icon icon, System.Drawing.Imaging.ImageFormat format)
-        {
-            using (var stream = new MemoryStream())
-            {
-                using (var bitmap = icon.ToBitmap())
-                {
-                    bitmap.Save(stream, format);
-                    return stream.ToArray();
-                }
-            }
-        }
-
         public static BitmapSource ToImageSource(this Icon icon)
         {
             using (Bitmap bitmap = icon.ToBitmap())

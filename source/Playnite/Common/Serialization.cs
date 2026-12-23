@@ -285,15 +285,6 @@ namespace Playnite.Common
             }
         }
 
-        public static T FromYamlStream<T>(Stream stream) where T : class
-        {
-            using (var sr = new StreamReader(stream, true))
-            {
-                var deserializer = new DeserializerBuilder().IgnoreUnmatchedProperties().Build();
-                return deserializer.Deserialize<T>(sr);
-            }
-        }
-
         public static string ToJson(object obj, bool formatted = false, params JsonConverter[] converters)
         {
             return JsonConvert.SerializeObject(obj, new JsonSerializerSettings()

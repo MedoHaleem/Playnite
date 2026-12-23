@@ -129,59 +129,6 @@ namespace Playnite.Common.Media.Icons
             }
         }
 
-        /// <summary>
-        /// Gets the bit depth of an Icon.
-        /// </summary>
-        /// <param name="icon">An System.Drawing.Icon object.</param>
-        /// <returns>Bit depth of the icon.</returns>
-        /// <remarks>
-        /// This method takes into account the PNG header.
-        /// If the icon has multiple variations, this method returns the bit
-        /// depth of the first variation.
-        /// </remarks>
-        public static int GetBitCount(Icon icon)
-        {
-            if (icon == null)
-                throw new ArgumentNullException("icon");
-
-            // Get an .ico file in memory, then read the header.
-
-            var data = GetIconData(icon);
-            if (data.Length >= 51
-                && data[22] == 0x89 && data[23] == 0x50 && data[24] == 0x4e && data[25] == 0x47
-                && data[26] == 0x0d && data[27] == 0x0a && data[28] == 0x1a && data[29] == 0x0a
-                && data[30] == 0x00 && data[31] == 0x00 && data[32] == 0x00 && data[33] == 0x0d
-                && data[34] == 0x49 && data[35] == 0x48 && data[36] == 0x44 && data[37] == 0x52)
-            {
-                // The picture is PNG. Read IHDR chunk.
-
-                switch (data[47])
-                {
-                    case 0:
-                        return data[46];
-                    case 2:
-                        return data[46] * 3;
-                    case 3:
-                        return data[46];
-                    case 4:
-                        return data[46] * 2;
-                    case 6:
-                        return data[46] * 4;
-                    default:
-                        // NOP
-                        break;
-                }
-            }
-            else if (data.Length >= 22)
-            {
-                // The picture is not PNG. Read ICONDIRENTRY structure.
-
-                return BitConverter.ToUInt16(data, 12);
-            }
-
-            throw new ArgumentException("The icon is corrupt. Couldn't read the header.", "icon");
-        }
-
         private static byte[] GetIconData(Icon icon)
         {
             var data = getIconData(icon);

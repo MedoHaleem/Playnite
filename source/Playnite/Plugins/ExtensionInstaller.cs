@@ -257,28 +257,6 @@ namespace Playnite.Plugins
             }
         }
 
-        private static BaseExtensionManifest GetManifestFromDir(string extDir)
-        {
-            if (!Directory.Exists(extDir))
-            {
-                return null;
-            }
-
-            var extMan = Path.Combine(extDir, PlaynitePaths.ExtensionManifestFileName);
-            if (File.Exists(extMan))
-            {
-                return GetExtensionManifest(extMan);
-            }
-
-            var themeMan = Path.Combine(extDir, PlaynitePaths.ThemeManifestFileName);
-            if (File.Exists(themeMan))
-            {
-                return GetThemeManifest(themeMan);
-            }
-
-            return null;
-        }
-
         private static T GetManifestFile<T>(string manifestPath) where T : class
         {
             return Serialization.FromYaml<T>(File.ReadAllText(manifestPath));

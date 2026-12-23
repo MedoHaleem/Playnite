@@ -317,17 +317,6 @@ namespace Playnite.DesktopApp.Controls
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
         }
 
-        private void ButtonBrowsePath_Click(object sender, RoutedEventArgs e)
-        {
-            var path = SystemDialogs.SelectFile(Window.GetWindow(this), "*.*|*.*", DefaultSelectionDir);
-            if (string.IsNullOrEmpty(path))
-            {
-                return;
-            }
-
-            TextPath.Text = path;
-        }
-
         private void ComboType_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             NotifyRowChange();

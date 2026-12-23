@@ -46,13 +46,6 @@ namespace Playnite.DesktopApp.Controls
             //    Popup.IsOpen = true;
             //}
 
-            //PositionPopupBelowTheEndOfTheSlider();
-        }
-
-        private void PositionPopupBelowTheEndOfTheSlider()
-        {
-            //Popup.HorizontalOffset = Slider.Width - PopupGrid.ActualWidth;
-            //Popup.VerticalOffset = 0f;
         }
 
         private void Slider_MouseLeave(object sender, MouseEventArgs e)

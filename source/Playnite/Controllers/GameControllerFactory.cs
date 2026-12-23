@@ -152,21 +152,6 @@ namespace Playnite.Controllers
             UninstallControllers.Remove(controller);
         }
 
-        public PlayController GetPlayController(Guid gameId)
-        {
-            return PlayControllers.FirstOrDefault(a => a.Game.Id == gameId);
-        }
-
-        public InstallController GetInstallController(Guid gameId)
-        {
-            return InstallControllers.FirstOrDefault(a => a.Game.Id == gameId);
-        }
-
-        public UninstallController GetUninstallController(Guid gameId)
-        {
-            return UninstallControllers.FirstOrDefault(a => a.Game.Id == gameId);
-        }
-
         private void Controller_Stopped(object sender, GameStoppedEventArgs e)
         {
             Stopped?.Invoke(this, e);

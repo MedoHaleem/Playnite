@@ -403,52 +403,6 @@ namespace Playnite.Database
             }
         }
 
-        private bool IsRelevantGameFieldLoaded(Game game)
-        {
-            var relevantFieldChanged = false;
-            switch (SelectedField.Field)
-            {
-                case ExplorerField.Category:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.CategoryIds);
-                    break;
-                case ExplorerField.Genre:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.GenreIds);
-                    break;
-                case ExplorerField.Developer:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.DeveloperIds);
-                    break;
-                case ExplorerField.Publisher:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.PublisherIds);
-                    break;
-                case ExplorerField.Tag:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.TagIds);
-                    break;
-                case ExplorerField.Platform:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.PlatformIds);
-                    break;
-                case ExplorerField.Series:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.SeriesIds);
-                    break;
-                case ExplorerField.AgeRating:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.AgeRatingIds);
-                    break;
-                case ExplorerField.Region:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.RegionIds);
-                    break;
-                case ExplorerField.Source:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.SourceId);
-                    break;
-                case ExplorerField.ReleaseYear:
-                    relevantFieldChanged = IsReleaseYearLoaded(game.ReleaseYear);
-                    break;
-                case ExplorerField.Feature:
-                    relevantFieldChanged = IsExplorableDbObjectLoaded(game.FeatureIds);
-                    break;
-            }
-
-            return relevantFieldChanged;
-        }
-
         private bool IsExplorableDbObjectLoaded(Guid id)
         {
             foreach (var val in FieldValues)
@@ -718,7 +672,6 @@ namespace Playnite.Database
                 Id = Guid.Empty,
                 Name = ResourceProvider.GetString("LOCNone")
             }, ResourceProvider.GetString("LOCNone"));
-        private SelectionObject noneObject = new SelectionObject(SelectionObjectType.None, ResourceProvider.GetString("LOCNone"));
 
         private void LoadValues(ExplorerField field)
         {

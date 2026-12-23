@@ -43,7 +43,6 @@ namespace Playnite.Controls
         internal Storyboard Image2FadeIn;
         internal Storyboard Image1FadeOut;
         internal Storyboard Image2FadeOut;
-        internal Storyboard stateAnim;
         internal Storyboard BorderDarkenFadeOut;
 
         public double SourceUpdateDelay { get; set; } = 0;

@@ -191,18 +191,6 @@ namespace Playnite.Emulators
             return Definitions.FirstOrDefault(a => a.Id == emulatorId)?.Profiles?.FirstOrDefault(a => a.Name == profileName);
         }
 
-        public static bool IsEmuProfileValid(SDK.Models.Emulator emulator, string profileId)
-        {
-            if (profileId.StartsWith(SDK.Models.CustomEmulatorProfile.ProfilePrefix))
-            {
-                return emulator.CustomProfiles?.Any(a => a.Id == profileId) == true;
-            }
-            else
-            {
-                return GetProfile(emulator.BuiltInConfigId, profileId) != null;
-            }
-        }
-
         public static string GetExecutable(string directory, EmulatorDefinitionProfile profile, bool relative)
         {
             if (!Directory.Exists(directory))

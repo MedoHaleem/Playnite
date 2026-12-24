@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Build with /p:PlayniteBin=<folder of a Playnite build>. Output goes next to that build's files, see run-bench.sh. -->
+  <PropertyGroup>
+    <TargetFramework>net462</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x86</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <UseWPF>true</UseWPF>
+    <ImportWindowsDesktopTargets>true</ImportWindowsDesktopTargets>
+    <Optimize>true</Optimize>
+    <DebugType>portable</DebugType>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <NoWarn>CS0618;CS4014;MSB3277;MSB3270</NoWarn>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Reference Include="Playnite"><HintPath>$(PlayniteBin)\Playnite.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Playnite.SDK"><HintPath>$(PlayniteBin)\Playnite.SDK.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Playnite.DesktopApp"><HintPath>$(PlayniteBin)\Playnite.DesktopApp.exe</HintPath><Private>false</Private></Reference>
+    <Reference Include="NLog"><HintPath>$(PlayniteBin)\NLog.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>$(PlayniteBin)\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

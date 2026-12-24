@@ -8,6 +8,7 @@ using Playnite.SDK.Models;
 using Playnite.ViewModels;
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
@@ -16,6 +17,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Threading;
 using System.Xml.Linq;
 using WpfToolkit.Controls;
 using BooleanToVisibilityConverter = Playnite.Converters.BooleanToVisibilityConverter;
@@ -31,6 +33,9 @@ namespace Playnite.DesktopApp.Controls.Views
         private readonly ItemsPanelTemplate standardItemsPanel;
         private ScrollViewer listScrollViewer;
         private long lastPrefetchTimestamp;
+        // One page above and one below, so that games are ready before they are scrolled to.
+        private static readonly VirtualizationCacheLength offScreenPages = new VirtualizationCacheLength(1, 1);
+        private DispatcherOperation offScreenPagesOperation;
 
         static LibraryGridView()
         {
@@ -149,6 +154,32 @@ namespace Playnite.DesktopApp.Controls.Views
             }
         }
 
+        private void ListItems_CollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
+        {
+            // Everything has to be built again.
+            if (e.Action == NotifyCollectionChangedAction.Reset)
+            {
+                BuildVisibleItemsFirst();
+            }
+        }
+
+        // Builds only what's visible and the rest after that is on the screen.
+        // This also stops the panel from building a lot of items that are not on any of the off-screen pages,
+        // which it does when it doesn't know sizes of groups yet.
+        private void BuildVisibleItemsFirst()
+        {
+            if (offScreenPagesOperation?.Status == DispatcherOperationStatus.Pending)
+            {
+                return;
+            }
+
+            var list = ListGames;
+            VirtualizingPanel.SetCacheLength(list, new VirtualizationCacheLength(0, 0));
+            offScreenPagesOperation = Dispatcher.BeginInvoke(
+                DispatcherPriority.Background,
+                new Action(() => VirtualizingPanel.SetCacheLength(list, offScreenPages)));
+        }
+
         private void ViewSettings_PropertyChanged(object sender, PropertyChangedEventArgs e)
         {
             if (mainModel.AppSettings.ViewSettings.GamesViewType != viewType)
@@ -200,11 +231,13 @@ namespace Playnite.DesktopApp.Controls.Views
                     $"{nameof(PlayniteSettings.GridViewListScrollOptions)}.{nameof(ScrollBehaviorOptions.SmoothEnabled)}");
 
                 VirtualizingPanel.SetCacheLengthUnit(ListGames, VirtualizationCacheLengthUnit.Page);
-                VirtualizingPanel.SetCacheLength(ListGames, new VirtualizationCacheLength(1, 1));
+                BuildVisibleItemsFirst();
                 VirtualizingPanel.SetScrollUnit(ListGames, ScrollUnit.Pixel);
                 VirtualizingPanel.SetIsVirtualizingWhenGrouping(ListGames, true);
                 VirtualizingPanel.SetVirtualizationMode(ListGames, VirtualizationMode.Recycling);
 
+                ((INotifyCollectionChanged)ListGames.Items).CollectionChanged -= ListItems_CollectionChanged;
+                ((INotifyCollectionChanged)ListGames.Items).CollectionChanged += ListItems_CollectionChanged;
                 ListGames.Loaded -= ListGames_Loaded;
                 ListGames.Loaded += ListGames_Loaded;
                 AttachScrollViewer();

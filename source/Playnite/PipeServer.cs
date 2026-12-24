@@ -82,6 +82,7 @@ namespace Playnite
     {
         private string endpoint;
         private ServiceHost serviceHost;
+        private Task startTask = Task.CompletedTask;
 
         public PipeServer(string endpoint)
         {
@@ -95,8 +96,16 @@ namespace Playnite
             serviceHost.Open();
         }
 
+        public Task StartServerAsync(IPipeService service)
+        {
+            startTask = Task.Run(() => StartServer(service));
+            return startTask;
+        }
+
         public void StopServer()
         {
+            // The server might still be starting.
+            startTask.Wait();
             serviceHost.Close();
         }
     }

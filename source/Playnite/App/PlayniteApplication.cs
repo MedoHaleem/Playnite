@@ -163,7 +163,10 @@ namespace Playnite
                         .Execute(() => pipeService = new PipeService());
                 pipeService.CommandExecuted += PipeService_CommandExecuted;
                 pipeServer = new PipeServer(PlayniteSettings.GetAppConfigValue("PipeEndpoint"));
-                pipeServer.StartServer(pipeService);
+                // This takes a while and nothing during startup needs to wait for it.
+                pipeServer.StartServerAsync(pipeService).ContinueWith(
+                    a => logger.Error(a.Exception, "Failed to start pipe service."),
+                    TaskContinuationOptions.OnlyOnFaulted);
             }
             catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
             {
@@ -426,6 +429,9 @@ namespace Playnite
                             "FontSizeSmall", AppSettings.Fullscreen.FontSizeSmall);
                     }
                 }
+
+                // Has to be the last thing done with application resources.
+                ResourceIndex.Apply(CurrentNative.Resources);
 
                 // Only use this for Desktop mode. Non-default options look terrible in Fullscreen because of viewport scaling.
                 if (mode == ApplicationMode.Desktop)

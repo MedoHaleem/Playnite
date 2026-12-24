@@ -1610,10 +1610,11 @@ namespace Playnite
             }
         }
 
-        private bool backgroundImageAnimation = true;
+        private bool? backgroundImageAnimation;
         public bool BackgroundImageAnimation
         {
-            get => backgroundImageAnimation;
+            // Default depends on the graphics card. Asking Windows for it is slow, so it's done only if there's no saved value.
+            get => backgroundImageAnimation ??= !HasSlowGpu();
             set
             {
                 backgroundImageAnimation = value;
@@ -2324,12 +2325,6 @@ namespace Playnite
 
         public PlayniteSettings()
         {
-            var gpus = Computer.GetGpuVendors();
-            if (gpus.Contains(HwCompany.Intel) || gpus.Contains(HwCompany.VMware))
-            {
-                BackgroundImageAnimation = false;
-            }
-
             InstallInstanceId = Guid.NewGuid().ToString();
             ItemSpacingMargin = GetItemSpacingMargin();
             FullscreenItemSpacingMargin = GetFullscreenItemSpacingMargin();
@@ -2356,6 +2351,12 @@ namespace Playnite
         private static void SaveSettingFile(object settings, string path)
         {
             FileSystem.WriteStringToFile(path, JsonConvert.SerializeObject(settings, Formatting.Indented));
+        }
+
+        private static bool HasSlowGpu()
+        {
+            var gpus = Computer.GetGpuVendors();
+            return gpus.Contains(HwCompany.Intel) || gpus.Contains(HwCompany.VMware);
         }
 
         public static PlayniteSettings GetDefaultSettings()

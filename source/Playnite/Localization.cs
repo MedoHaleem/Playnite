@@ -53,6 +53,7 @@ namespace Playnite
     public static class Localization
     {
         private static ILogger logger = LogManager.GetLogger();
+        private static ResourceDictionary addonStrings;
         public const string SourceLanguageId = "english";
 
         public static List<PlayniteLanguage> AvailableLanguages
@@ -159,8 +160,8 @@ namespace Playnite
                 ResourceDictionary res = null;
                 try
                 {
-                    res = Xaml.FromFile<ResourceDictionary>(langFile);
-                    res.Source = new Uri(langFile, UriKind.Absolute);
+                    // Setting the source loads the file.
+                    res = new ResourceDictionary { Source = new Uri(langFile, UriKind.Absolute) };
                     // Unstranslated strings are imported as empty entries by Crowdin.
                     // We need to remove them to make sure that origina English text will be displayed instead.
                     foreach (var key in res.Keys)
@@ -189,38 +190,49 @@ namespace Playnite
             CurrentLanguage = language;
         }
 
-        public static void LoadAddonLocalization(string addonDir)
+        // All add-ons share one dictionary because every merged dictionary makes resource lookups slower.
+        private static ResourceDictionary GetAddonStrings()
         {
             var dictionaries = Application.Current.Resources.MergedDictionaries;
+            // Strings from a theme are loaded before resources are indexed, add-ons need a new dictionary after that.
+            if (addonStrings == null || !dictionaries.Contains(addonStrings))
+            {
+                addonStrings = new ResourceDictionary { Source = ResourceIndex.EmptySource };
+                dictionaries.Add(addonStrings);
+            }
+
+            return addonStrings;
+        }
+
+        public static void LoadAddonLocalization(string addonDir)
+        {
             void loadString(string xamlPath)
             {
-                ResourceDictionary res = null;
                 try
                 {
-                    res = Xaml.FromFile<ResourceDictionary>(xamlPath);
-                    res.Source = new Uri(xamlPath, UriKind.Absolute);
-                    foreach (var key in res.Keys)
+                    var res = Xaml.FromFile<ResourceDictionary>(xamlPath);
+                    var strings = GetAddonStrings();
+                    // Without this the whole application would be notified about every string separately.
+                    strings.BeginInit();
+                    try
                     {
-                        if (res[key] is string locString)
+                        foreach (var key in res.Keys)
                         {
-                            if (locString.IsNullOrEmpty())
+                            if (res[key] is string locString && !locString.IsNullOrEmpty())
                             {
-                                res.Remove(key);
+                                strings[key] = locString;
                             }
                         }
-                        else
-                        {
-                            res.Remove(key);
-                        }
+                    }
+                    finally
+                    {
+                        strings.EndInit();
                     }
                 }
                 catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
                 {
                     logger.Error(e, $"Failed to parse localization file {xamlPath}");
-                    return;
                 }
-
-                dictionaries.Add(res);
             }
 
             var localDir = Path.Combine(addonDir, PlaynitePaths.LocalizationsDirName);

@@ -119,29 +119,59 @@ namespace Playnite
                 }
             }
 
-            var allLoaded = true;
-            foreach (var accXaml in acceptableXamls)
+            // This is sad that we have to do this, but it fixes issues like #2328
+            // We need to remove all loaded theme resources and reload them in specific order:
+            //      default/1.xaml -> theme/1.xaml -> default/2.xaml -> theme/2.xaml etc.
+            //
+            // We can't just load custom theme files at the end or insert them in already loaded pool of resources
+            // because styling with static references won't reload data from custom theme files.
+            // That's why we also have to create new instances of default styles.
+            var originalResources = app.Resources.MergedDictionaries.ToList();
+            foreach (var defaultRes in originalResources)
             {
-                var xamlPath = Path.Combine(theme.DirectoryPath, accXaml);
-                if (!File.Exists(xamlPath))
+                if (defaultRes.Source.OriginalString.StartsWith(defaultRoot))
                 {
-                    continue;
-                }
-
-                try
-                {
-                    var xaml = Xaml.FromFile(xamlPath);
-                }
-                catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
-                {
-                    logger.Error(e, $"Failed to load xaml {xamlPath}");
-                    allLoaded = false;
-                    break;
+                    app.Resources.MergedDictionaries.Remove(defaultRes);
                 }
             }
 
-            if (!allLoaded)
+            string currentPath = null;
+            try
             {
+                foreach (var themeXamlFile in acceptableXamls)
+                {
+                    currentPath = Path.Combine(PlaynitePaths.ThemesProgramPath, mode.GetDescription(), DefaultThemeDirName, themeXamlFile);
+                    var defaultDir = LoadThemeResources(currentPath);
+                    if (defaultDir != null)
+                    {
+                        app.Resources.MergedDictionaries.Add(defaultDir);
+                    }
+
+                    currentPath = Path.Combine(theme.DirectoryPath, themeXamlFile);
+                    if (!File.Exists(currentPath))
+                    {
+                        continue;
+                    }
+
+                    var themeDir = LoadThemeResources(currentPath);
+                    if (themeDir != null)
+                    {
+                        app.Resources.MergedDictionaries.Add(themeDir);
+                    }
+                    else
+                    {
+                        logger.Error($"Skipping theme file {currentPath}, it's not resource dictionary.");
+                    }
+                }
+            }
+            catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+            {
+                logger.Error(e, $"Failed to load xaml {currentPath}");
+                app.Resources.MergedDictionaries.Clear();
+                originalResources.ForEach(app.Resources.MergedDictionaries.Add);
+                // WPF doesn't close a file that it fails to load, which would prevent the theme from being fixed or updated.
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
                 return AddonLoadError.Uknown;
             }
 
@@ -163,50 +193,6 @@ namespace Playnite
                 logger.Error(e, "Failed to set custom mouse cursor.");
             }
 
-            var themeRoot = $"Themes\\{mode.GetDescription()}\\{theme.DirectoryName}\\";
-            // This is sad that we have to do this, but it fixes issues like #2328
-            // We need to remove all loaded theme resources and reload them in specific order:
-            //      default/1.xaml -> theme/1.xaml -> default/2.xaml -> theme/2.xaml etc.
-            //
-            // We can't just load custom theme files at the end or insert them in already loaded pool of resources
-            // because styling with static references won't reload data from custom theme files.
-            // That's why we also have to create new instances of default styles.
-            foreach (var defaultRes in app.Resources.MergedDictionaries.ToList())
-            {
-                if (defaultRes.Source.OriginalString.StartsWith(defaultRoot))
-                {
-                    app.Resources.MergedDictionaries.Remove(defaultRes);
-                }
-            }
-
-            foreach (var themeXamlFile in acceptableXamls)
-            {
-                var defaultPath = Path.Combine(PlaynitePaths.ThemesProgramPath, mode.GetDescription(), DefaultThemeDirName, themeXamlFile);
-                var defaultXaml = Xaml.FromFile(defaultPath);
-                if (defaultXaml is ResourceDictionary xamlDir)
-                {
-                    xamlDir.Source = new Uri(defaultPath, UriKind.Absolute);
-                    app.Resources.MergedDictionaries.Add(xamlDir);
-                }
-
-                var xamlPath = Path.Combine(theme.DirectoryPath, themeXamlFile);
-                if (!File.Exists(xamlPath))
-                {
-                    continue;
-                }
-
-                var xaml = Xaml.FromFile(xamlPath);
-                if (xaml is ResourceDictionary themeDir)
-                {
-                    themeDir.Source = new Uri(xamlPath, UriKind.Absolute);
-                    app.Resources.MergedDictionaries.Add(themeDir);
-                }
-                else
-                {
-                    logger.Error($"Skipping theme file {xamlPath}, it's not resource dictionary.");
-                }
-            }
-
             try
             {
                 Localization.LoadAddonLocalization(theme.DirectoryPath);
@@ -219,6 +205,19 @@ namespace Playnite
 
             ForceLTRLayout = theme.ForceLTRLayout;
             return AddonLoadError.None;
+        }
+
+        private static ResourceDictionary LoadThemeResources(string path)
+        {
+            try
+            {
+                // Setting the source loads the file.
+                return new ResourceDictionary { Source = new Uri(path, UriKind.Absolute) };
+            }
+            catch (InvalidOperationException) when (!(Xaml.FromFile(path) is ResourceDictionary))
+            {
+                return null;
+            }
         }
 
         public static IEnumerable<ThemeManifest> GetAvailableThemes()

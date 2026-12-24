@@ -343,6 +343,7 @@ namespace Playnite.DesktopApp.Tests
             Assert.IsTrue(VirtualizingPanel.GetIsVirtualizingWhenGrouping(gridView.ListGames));
             Assert.AreEqual(ScrollUnit.Pixel, VirtualizingPanel.GetScrollUnit(gridView.ListGames));
             Assert.AreEqual(VirtualizationCacheLengthUnit.Page, VirtualizingPanel.GetCacheLengthUnit(gridView.ListGames));
+            PumpDispatcherUntil(() => VirtualizingPanel.GetCacheLength(gridView.ListGames) == new VirtualizationCacheLength(1, 1));
             Assert.AreEqual(new VirtualizationCacheLength(1, 1), VirtualizingPanel.GetCacheLength(gridView.ListGames));
 
             var wrapPanel = gridView.ListGames.ItemsPanel.LoadContent() as VirtualizingWrapPanel;
@@ -362,6 +363,37 @@ namespace Playnite.DesktopApp.Tests
             Assert.AreEqual(ScrollUnit.Pixel, VirtualizingPanel.GetScrollUnit(detailsView.ListGames));
             Assert.AreEqual(VirtualizationCacheLengthUnit.Page, VirtualizingPanel.GetCacheLengthUnit(detailsView.ListGames));
             Assert.AreEqual(new VirtualizationCacheLength(1, 1), VirtualizingPanel.GetCacheLength(detailsView.ListGames));
+        }
+
+        [Test]
+        public void LibraryGridView_BuildsVisibleItemsBeforeOffScreenPages()
+        {
+            var visibleOnly = new VirtualizationCacheLength(0, 0);
+            var withOffScreenPages = new VirtualizationCacheLength(1, 1);
+            var gridView = new LibraryGridView(mainModel)
+            {
+                Template = CreateViewTemplate(typeof(LibraryGridView))
+            };
+            Assert.IsTrue(gridView.ApplyTemplate());
+            VirtualizationCacheLength cacheLength() => VirtualizingPanel.GetCacheLength(gridView.ListGames);
+            Assert.AreEqual(visibleOnly, cacheLength());
+            PumpDispatcherUntil(() => cacheLength() == withOffScreenPages);
+            Assert.AreEqual(withOffScreenPages, cacheLength());
+
+            var items = new System.Collections.ObjectModel.ObservableCollection<string> { "a", "b" };
+            gridView.ListGames.ItemsSource = items;
+            Assert.AreEqual(visibleOnly, cacheLength(), "New list");
+            PumpDispatcherUntil(() => cacheLength() == withOffScreenPages);
+            Assert.AreEqual(withOffScreenPages, cacheLength());
+
+            items.Add("c");
+            Assert.AreEqual(withOffScreenPages, cacheLength(), "A single change doesn't build everything again");
+
+            gridView.ListGames.Items.Refresh();
+            gridView.ListGames.Items.Refresh();
+            Assert.AreEqual(visibleOnly, cacheLength(), "Refresh");
+            PumpDispatcherUntil(() => cacheLength() == withOffScreenPages);
+            Assert.AreEqual(withOffScreenPages, cacheLength());
         }
     }
 }

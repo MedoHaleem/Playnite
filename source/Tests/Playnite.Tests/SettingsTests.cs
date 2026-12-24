@@ -36,6 +36,21 @@ namespace Playnite.Tests
         }
 
         [Test]
+        public void BackgroundImageAnimationDefaultTest()
+        {
+            var gpus = Computer.GetGpuVendors();
+            var expected = !gpus.Contains(HwCompany.Intel) && !gpus.Contains(HwCompany.VMware);
+            Assert.AreEqual(expected, new PlayniteSettings().BackgroundImageAnimation);
+            Assert.AreEqual(expected, Serialization.FromJson<PlayniteSettings>("{}").BackgroundImageAnimation);
+
+            foreach (var value in new[] { true, false })
+            {
+                var json = Serialization.ToJson(new PlayniteSettings { BackgroundImageAnimation = value });
+                Assert.AreEqual(value, Serialization.FromJson<PlayniteSettings>(json).BackgroundImageAnimation);
+            }
+        }
+
+        [Test]
         public void PeriodicUpdateCheckTest()
         {
             var settings = new PlayniteSettings();

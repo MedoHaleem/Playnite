@@ -1,0 +1,258 @@
+diff --git a/source/Generic/ExtraMetadataLoader/Controls/VideoPlayerControl.xaml.cs b/source/Generic/ExtraMetadataLoader/Controls/VideoPlayerControl.xaml.cs
+index fd5217e..4ce434f 100644
+--- a/source/Generic/ExtraMetadataLoader/Controls/VideoPlayerControl.xaml.cs
++++ b/source/Generic/ExtraMetadataLoader/Controls/VideoPlayerControl.xaml.cs
+@@ -8,6 +8,7 @@ using PluginsCommon;
+ using FlowHttp;
+ using SteamCommon.Models;
+ using System;
++using System.Collections.Concurrent;
+ using System.Collections.Generic;
+ using System.ComponentModel;
+ using System.IO;
+@@ -51,6 +52,11 @@ namespace ExtraMetadataLoader
+         private bool multipleSourcesAvailable = false;
+         private Game currentGame;
+ 
++        // Changes every time the player gets reset. An answer from Steam that comes back after that belongs to a previous game.
++        private int videoUpdateId;
++        private static readonly HttpClient steamTrailerClient = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
++        private static readonly ConcurrentDictionary<string, Task<Uri>> steamTrailerRequests = new ConcurrentDictionary<string, Task<Uri>>();
++
+         private DesktopView activeViewAtCreation;
+         public DesktopView ActiveViewAtCreation
+         {
+@@ -220,13 +226,15 @@ namespace ExtraMetadataLoader
+             }
+         }
+ 
+-        private void UpdaterPlayerTimer_Tick(object sender, EventArgs e)
++        private async void UpdaterPlayerTimer_Tick(object sender, EventArgs e)
+         {
+             updatePlayerTimer.Stop();
+             if (SettingsModel.Settings.EnableVideoPlayer && currentGame != null)
+             {
+-                UpdateGameVideoSources();
+-                playingContextChanged();
++                if (await UpdateGameVideoSourcesAsync())
++                {
++                    playingContextChanged();
++                }
+             }
+         }
+ 
+@@ -331,14 +339,18 @@ namespace ExtraMetadataLoader
+             }, (a) => multipleSourcesAvailable == true);
+         }
+ 
+-        void SwitchVideoSource()
++        async void SwitchVideoSource()
+         {
+             var activeVideoTypeSender = activeVideoType;
+             var sourceSwitched = false;
+             ResetPlayerValues();
+ 
+             // Paths need to be revaluated in case videos were deleted since video playing started
+-            UpdateGameVideoSources();
++            if (!await UpdateGameVideoSourcesAsync())
++            {
++                return;
++            }
++
+             if (activeVideoTypeSender == ActiveVideoType.Trailer && microVideoPath != null)
+             {
+                 VideoSource = microVideoPath;
+@@ -398,6 +410,7 @@ namespace ExtraMetadataLoader
+ 
+         public void ResetPlayerValues()
+         {
++            videoUpdateId++;
+             VideoSource = null;
+             player.Stop();
+             SettingsModel.Settings.IsVideoPlaying = false;
+@@ -491,6 +504,7 @@ namespace ExtraMetadataLoader
+             if (PlayniteApi.ApplicationInfo.Mode == ApplicationMode.Desktop &&
+                 ActiveViewAtCreation != PlayniteApi.MainView.ActiveDesktopView)
+             {
++                videoUpdateId++;
+                 VideoSource = null;
+                 return;
+             }
+@@ -539,14 +553,19 @@ namespace ExtraMetadataLoader
+             OnPropertyChanged(nameof(VideoPauseCommand));
+         }
+ 
+-        public void UpdateGameVideoSources()
++        /// <summary>
++        /// Finds videos of the current game. The interface stays responsive while Steam is being asked for a trailer.
++        /// </summary>
++        /// <returns>False if the player was reset in the meantime, for example because a different game was selected.</returns>
++        public async Task<bool> UpdateGameVideoSourcesAsync()
+         {
+             if (currentGame == null)
+             {
+-                return;
++                return true;
+             }
+ 
+             var game = currentGame;
++            var updateId = videoUpdateId;
+             var videoPath = Path.Combine(PlayniteApi.Paths.ConfigurationPath, "ExtraMetadata", "games", game.Id.ToString(), "VideoTrailer.mp4");
+             if (FileSystem.FileExists(videoPath))
+             {
+@@ -566,71 +585,17 @@ namespace ExtraMetadataLoader
+             if (SettingsModel.Settings.StreamSteamVideosOnDemand && trailerVideoPath == null)
+             {
+                 var gameDataPath = Path.Combine(pluginDataPath, $"{game.Id}_SteamAppDetails.json");
+-                var jsonDownloadValid = true;
+-                if (!FileSystem.FileExists(gameDataPath))
++                var steamTrailer = await GetSteamTrailerAsync(gameDataPath, GetSteamId(game), SettingsModel.Settings.StreamSteamHighQuality);
++                if (updateId != videoUpdateId)
+                 {
+-                    string steamId = GetSteamId(game);
+-                    if (steamId != null)
+-                    {
+-                        var url = string.Format(@"https://store.steampowered.com/api/appdetails?appids={0}", steamId);
+-                        HttpRequestFactory.GetHttpFileRequest().WithUrl(url).WithDownloadTo(gameDataPath).DownloadFile();
+-                    }
++                    return false;
+                 }
+ 
+-                if (FileSystem.FileExists(gameDataPath) && jsonDownloadValid)
++                if (steamTrailer != null)
+                 {
+-                    var jsonString = FileSystem.ReadStringFromFile(gameDataPath);
+-                    try
+-                    {
+-                        var parsedData = Serialization.FromJson<Dictionary<string, SteamAppDetails>>(jsonString);
+-                        if (parsedData.Keys?.Any() == true)
+-                        {
+-                            var response = parsedData[parsedData.Keys.First()];
+-                            if (response.success == true && response.data != null)
+-                            {
+-                                if (trailerVideoPath is null)
+-                                {
+-                                    var movie = response.data?.Movies?.FirstOrDefault();
+-                                    if (movie?.Id != null)
+-                                    {
+-                                        // choose guessed filename based on StreamSteamHighQuality setting
+-                                        var guessedFile = SettingsModel.Settings.StreamSteamHighQuality ? "movie_max.mp4" : "movie480.mp4";
+-                                        var guessedUrl = $"https://video.akamai.steamstatic.com/store_trailers/{movie.Id}/{guessedFile}";
+-                                        try
+-                                        {
+-                                            var uri = new Uri(guessedUrl);
+-                                            using (var client = new HttpClient())
+-                                            {
+-                                                var request = new HttpRequestMessage(HttpMethod.Head, uri);
+-                                                var httpResponse = client.SendAsync(request).Result;
+-                                                if (httpResponse.IsSuccessStatusCode)
+-                                                {
+-                                                    trailerVideoPath = uri;
+-                                                    SettingsModel.Settings.IsAnyVideoAvailable = true;
+-                                                    SettingsModel.Settings.IsTrailerAvailable = true;
+-                                                }
+-                                            }
+-                                        }
+-                                        catch (UriFormatException)
+-                                        {
+-                                            logger.Error($"Error forming guessed Steam trailer video url: {guessedUrl}");
+-                                        }
+-                                        catch (HttpRequestException)
+-                                        {
+-                                            logger.Info($"Guessed Steam trailer not available: {guessedUrl}");
+-                                        }
+-                                    }
+-                                }
+-                            }
+-                        }
+-                    }
+-                    catch
+-                    {
+-                        // According to #169, it seems that for some reason the uri redirects to
+-                        // another page and a html source gets downloaded so it needs to be deleted
+-                        logger.Error($"Error deserializing steam appdetails json file in {gameDataPath}");
+-                        FileSystem.DeleteFile(gameDataPath);
+-                    }
++                    trailerVideoPath = steamTrailer;
++                    SettingsModel.Settings.IsAnyVideoAvailable = true;
++                    SettingsModel.Settings.IsTrailerAvailable = true;
+                 }
+             }
+ 
+@@ -665,6 +630,76 @@ namespace ExtraMetadataLoader
+                     activeVideoType = ActiveVideoType.Microtrailer;
+                 }
+             }
++
++            return true;
++        }
++
++        private static Task<Uri> GetSteamTrailerAsync(string gameDataPath, string steamId, bool highQuality)
++        {
++            // Several controls can show the same game at the same time and must not download the same file twice.
++            if (!steamTrailerRequests.TryGetValue(gameDataPath, out var request))
++            {
++                request = Task.Run(() => FindSteamTrailerAsync(gameDataPath, steamId, highQuality));
++                steamTrailerRequests[gameDataPath] = request;
++                request.ContinueWith(_ => steamTrailerRequests.TryRemove(gameDataPath, out var removed), TaskScheduler.Default);
++            }
++
++            return request;
++        }
++
++        private static async Task<Uri> FindSteamTrailerAsync(string gameDataPath, string steamId, bool highQuality)
++        {
++            try
++            {
++                if (!FileSystem.FileExists(gameDataPath) && steamId != null)
++                {
++                    var url = string.Format(@"https://store.steampowered.com/api/appdetails?appids={0}", steamId);
++                    HttpRequestFactory.GetHttpFileRequest().WithUrl(url).WithDownloadTo(gameDataPath).DownloadFile();
++                }
++
++                if (!FileSystem.FileExists(gameDataPath))
++                {
++                    return null;
++                }
++
++                long? movieId = null;
++                try
++                {
++                    var parsedData = Serialization.FromJson<Dictionary<string, SteamAppDetails>>(FileSystem.ReadStringFromFile(gameDataPath));
++                    var response = parsedData.Values.FirstOrDefault();
++                    if (response?.success == true)
++                    {
++                        movieId = response.data?.Movies?.FirstOrDefault()?.Id;
++                    }
++                }
++                catch
++                {
++                    // According to #169, it seems that for some reason the uri redirects to
++                    // another page and a html source gets downloaded so it needs to be deleted
++                    logger.Error($"Error deserializing steam appdetails json file in {gameDataPath}");
++                    FileSystem.DeleteFile(gameDataPath);
++                }
++
++                if (movieId == null)
++                {
++                    return null;
++                }
++
++                // choose guessed filename based on StreamSteamHighQuality setting
++                var guessedFile = highQuality ? "movie_max.mp4" : "movie480.mp4";
++                var guessedUri = new Uri($"https://video.akamai.steamstatic.com/store_trailers/{movieId}/{guessedFile}");
++                using (var request = new HttpRequestMessage(HttpMethod.Head, guessedUri))
++                using (var response = await steamTrailerClient.SendAsync(request).ConfigureAwait(false))
++                {
++                    return response.IsSuccessStatusCode ? guessedUri : null;
++                }
++            }
++            catch (Exception e)
++            {
++                // No connection or no answer in time, the file with details is fine in that case
++                logger.Info($"Steam trailer not available for {gameDataPath}: {e.Message}");
++                return null;
++            }
+         }
+ 
+         private static Uri NormalizeVideoUri(Uri original)

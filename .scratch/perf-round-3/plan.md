@@ -1,6 +1,6 @@
 # Performance round 3: plan
 
-Status: done, not committed, not deployed
+Status: done, deployed 2026-12-24
 
 Baseline: [baseline.md](baseline.md). Numbers below are from the research on this PC (1,542 games, Glassnite theme),
 "UI" = time the UI thread is blocked. Every change needs a test where one is possible, and the

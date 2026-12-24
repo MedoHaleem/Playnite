@@ -1,6 +1,6 @@
 # Performance round 3: results
 
-Status: done, not committed, not deployed
+Status: done, deployed 2026-12-24
 
 Compared 2026-12-24: commit `1c7f7ae3` (before) and the working tree (after), both release builds, x86. Same benchmark, same copy of the
 library (1,542 games) and same settings as in [baseline.md](baseline.md). Both builds were measured in turns. What was changed and why is in [plan.md](plan.md).
@@ -156,4 +156,6 @@ panel.explorer.close          12/12         7.2       6.4    -11%        0.3    
   instead of 1,593 in 12 filter changes.
 - Six review rounds with a critic and a sceptic each, the last one approved by both. After it: the small fix for sorting names that the sceptic had
   tested, and both lists back to the original number of prepared rows.
-- Not checked: the installed distribution with real add-ons, a controller, a real game, the visible window on a real desktop.
+- Installed distribution: starts with all 25 add-ons that are switched on, no new errors in its logs. That first start took 3.2 s, earlier ones about
+  3.1 s. The first start after a deploy has no JIT profile, so the real gain with add-ons has to be read from later starts.
+- Not checked: full screen mode of the installed distribution, a controller, a real game.

@@ -60,6 +60,8 @@ namespace Playnite.Emulators
         {
             logger.Info($"Looking for emulators in {path}, using {definitions.Count} definitions.");
             var imported = new Dictionary<string, ScannedEmulator>();
+            // Many profiles use the same expression and creating it takes much longer than using it.
+            var expressions = new Dictionary<string, Regex>();
             foreach (var file in new SafeFileEnumerator(path, "*", SearchOption.AllDirectories))
             {
                 if (cancelToken.IsCancellationRequested)
@@ -72,10 +74,9 @@ namespace Playnite.Emulators
                     continue;
                 }
 
+                var currentDir = Path.GetDirectoryName(file.FullName);
                 foreach (var definition in definitions)
                 {
-                    var currentDir = Path.GetDirectoryName(file.FullName);
-                    var importId = definition.Id + currentDir;
                     foreach (var defProfile in definition.Profiles)
                     {
                         var detectionStr = defProfile.InstallationFile;
@@ -90,7 +91,12 @@ namespace Playnite.Emulators
                         }
 
                         var reqMet = true;
-                        var regex = new Regex(detectionStr, RegexOptions.IgnoreCase);
+                        if (!expressions.TryGetValue(detectionStr, out var regex))
+                        {
+                            regex = new Regex(detectionStr, RegexOptions.IgnoreCase);
+                            expressions.Add(detectionStr, regex);
+                        }
+
                         if (regex.IsMatch(file.Name))
                         {
                             if (defProfile.ProfileFiles?.Any() == true)
@@ -112,6 +118,7 @@ namespace Playnite.Emulators
 
                         if (reqMet)
                         {
+                            var importId = definition.Id + currentDir;
                             imported.TryGetValue(importId, out var currentEmulator);
                             if (currentEmulator == null)
                             {

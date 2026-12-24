@@ -24,11 +24,9 @@ namespace Playnite.Database
 
         private void RemoveUsage(Guid ageRatingId)
         {
-            foreach (var game in db.Games.Where(a => a.AgeRatingIds?.Contains(ageRatingId) == true))
-            {
-                game.AgeRatingIds.Remove(ageRatingId);
-                db.Games.Update(game);
-            }
+            var games = db.Games.Where(a => a.AgeRatingIds?.Contains(ageRatingId) == true).ToList();
+            games.ForEach(game => game.AgeRatingIds.Remove(ageRatingId));
+            db.Games.Update(games);
         }
 
         public override bool Remove(AgeRating itemToRemove)

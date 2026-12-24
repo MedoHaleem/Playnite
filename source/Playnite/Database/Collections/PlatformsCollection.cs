@@ -25,11 +25,9 @@ namespace Playnite.Database
 
         private void RemoveUsage(Guid platformId)
         {
-            foreach (var game in db.Games.Where(a => a.PlatformIds?.Contains(platformId) == true))
-            {
-                game.PlatformIds.Remove(platformId);
-                db.Games.Update(game);
-            }
+            var games = db.Games.Where(a => a.PlatformIds?.Contains(platformId) == true).ToList();
+            games.ForEach(game => game.PlatformIds.Remove(platformId));
+            db.Games.Update(games);
 
             foreach (var emulator in db.Emulators)
             {

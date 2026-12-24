@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Management;
 using System.Threading;
 using System.IO;
+using Playnite.Common;
 using Playnite.SDK;
 
 namespace Playnite.Common
@@ -61,6 +62,54 @@ namespace Playnite.Common
 
             relatedIds = runningIds;
             return relatedIds.Count > 0;
+        }
+    }
+
+    /// <summary>
+    /// Finds a process and remembers it, so that all processes don't have to be checked again while that one is running.
+    /// </summary>
+    internal class MonitorLastProcess
+    {
+        private int lastId;
+
+        /// <summary>
+        /// Gets ID of a process that meets the condition or 0 if there's no such process.
+        /// </summary>
+        public int Find(Func<Process, bool> isMonitored)
+        {
+            if (lastId != 0)
+            {
+                try
+                {
+                    using (var process = Process.GetProcessById(lastId))
+                    {
+                        // Condition has to be checked again because ID can be reused by a different process.
+                        if (isMonitored(process))
+                        {
+                            return lastId;
+                        }
+                    }
+                }
+                catch (Exception e) when (e is ArgumentException || e is InvalidOperationException)
+                {
+                    // Not running anymore.
+                }
+            }
+
+            lastId = 0;
+            foreach (var process in Process.GetProcesses())
+            {
+                using (process)
+                {
+                    if (process.SessionId != 0 && isMonitored(process))
+                    {
+                        lastId = process.Id;
+                        break;
+                    }
+                }
+            }
+
+            return lastId;
         }
     }
 
@@ -120,6 +169,7 @@ namespace Playnite.Common
     {
         private readonly ILogger logger = LogManager.GetLogger();
         private readonly string dir;
+        private readonly MonitorLastProcess lastProcess = new MonitorLastProcess();
 
         public MonitorDirectory(string directory)
         {
@@ -149,24 +199,23 @@ namespace Playnite.Common
             return FileSystem.DirectoryExists(dir);
         }
 
+        private bool IsMonitored(Process process)
+        {
+            return process.TryGetMainModuleFileName(out var procPath) &&
+                procPath.StartsWith(dir, StringComparison.OrdinalIgnoreCase);
+        }
+
         public int IsProcessRunning()
         {
-            foreach (var process in Process.GetProcesses().Where(a => a.SessionId != 0))
-            {
-                if (process.TryGetMainModuleFileName(out var procPath) &&
-                    procPath.StartsWith(dir, StringComparison.OrdinalIgnoreCase))
-                {
-                    return process.Id;
-                }
-            }
-
-            return 0;
+            return lastProcess.Find(IsMonitored);
         }
     }
 }
 
 public class MonitorProcessName
 {
+    private readonly MonitorLastProcess lastProcess = new MonitorLastProcess();
+
     public string ProcessName { get; }
 
     public MonitorProcessName(string processName)
@@ -181,17 +230,6 @@ public class MonitorProcessName
 
     public int IsProcessRunning()
     {
-        foreach (var process in Process.GetProcesses().Where(a => a.SessionId != 0))
-        {
-            using (process)
-            {
-                if (process.ProcessName == ProcessName)
-                {
-                    return process.Id;
-                }
-            }
-        }
-
-        return 0;
+        return lastProcess.Find(a => a.ProcessName == ProcessName);
     }
 }

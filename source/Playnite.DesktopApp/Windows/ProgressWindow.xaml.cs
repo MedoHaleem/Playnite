@@ -14,6 +14,8 @@ namespace Playnite.DesktopApp.Windows
         {
             Loaded += ProgressWindow_Loaded;
             InitializeComponent();
+            // Lets themes stop their endless animations, which would otherwise keep rendering of the application running.
+            Closed += (_, __) => ProgressMain.IsIndeterminate = false;
         }
 
         private void ProgressWindow_Loaded(object sender, System.Windows.RoutedEventArgs e)

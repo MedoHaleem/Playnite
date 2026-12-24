@@ -24,7 +24,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -149,7 +148,7 @@ namespace Playnite.DesktopApp
 
         public override void InstantiateApp()
         {
-            Database = new GameDatabase();
+            Database = CreateDatabase();
             Database.SetAsSingletonInstance();
             Controllers = new GameControllerFactory(Database);
             Extensions = new ExtensionFactory(Database, Controllers, GetApiInstance);
@@ -200,18 +199,7 @@ namespace Playnite.DesktopApp
 
         private async void OpenMainViewAsync(bool isFirstStart)
         {
-            if (!isFirstStart)
-            {
-                Extensions.LoadPlugins(
-                    AppSettings.DisabledPlugins,
-                    CmdLine.SafeStartup,
-                    AppSettings.DevelExtenions.Where(a => a.Selected == true).Select(a => a.Item).ToList());
-            }
-
-            Extensions.LoadScripts(
-                AppSettings.DisabledPlugins,
-                CmdLine.SafeStartup,
-                AppSettings.DevelExtenions.Where(a => a.Selected == true).Select(a => a.Item).ToList());
+            LoadExtensions(isFirstStart);
             OnExtensionsLoaded();
 
             try

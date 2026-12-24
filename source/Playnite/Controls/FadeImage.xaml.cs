@@ -220,22 +220,56 @@ namespace Playnite.Controls
                 return;
             }
 
-            var blurAmount = control.BlurAmount;
-            var blurEnabled = control.IsBlurEnabled;
-            var highQuality = control.HighQualityBlur;
-            if (blurEnabled)
+            control.UpdateBlur();
+        }
+
+        // WPF never blurs by more than 100 pixels. Smaller image has fewer pixels and it would get blurred more than the full one without this.
+        private static readonly Lazy<double> maxBlurRadius = new Lazy<double>(() =>
+        {
+            using (var graphics = System.Drawing.Graphics.FromHwnd(IntPtr.Zero))
             {
-                control.ImageHolder.Effect = new BlurEffect()
+                return 100 / (graphics.DpiX / 96d);
+            }
+        });
+
+        private void UpdateBlur()
+        {
+            if (IsBlurEnabled)
+            {
+                var radius = Math.Min(BlurAmount, maxBlurRadius.Value);
+                var renderingBias = HighQualityBlur ? RenderingBias.Quality : RenderingBias.Performance;
+                if (!(ImageHolder.Effect is BlurEffect effect) || effect.Radius != radius || effect.RenderingBias != renderingBias)
                 {
-                    KernelType = KernelType.Gaussian,
-                    Radius = blurAmount,
-                    RenderingBias = highQuality ? RenderingBias.Quality : RenderingBias.Performance
-                };
+                    ImageHolder.Effect = new BlurEffect()
+                    {
+                        KernelType = KernelType.Gaussian,
+                        Radius = radius,
+                        RenderingBias = renderingBias
+                    };
+                }
             }
-            else
+            else if (ImageHolder.Effect != null)
             {
-                control.ImageHolder.Effect = null;
+                ImageHolder.Effect = null;
             }
+
+            // Theme can use its own cache.
+            if (ReferenceEquals(CacheMode, ImageCache))
+            {
+                ImageCache.RenderAtScale = GetCacheScale(IsBlurEnabled ? BlurAmount : 0);
+            }
+        }
+
+        // Blur is calculated again for every frame when one image fades into another and it's very demanding in full resolution.
+        // Blurred image doesn't have any details that would get lost in a smaller one.
+        internal static double GetCacheScale(int blurAmount)
+        {
+            if (blurAmount >= 40)
+            {
+                return 0.25;
+            }
+
+            return blurAmount >= 16 ? 0.5 : 1;
         }
 
         private static void SourceChanged(DependencyObject obj, DependencyPropertyChangedEventArgs args)
@@ -264,9 +298,6 @@ namespace Playnite.Controls
                 return;
             }
 
-            var blurAmount = BlurAmount;
-            var blurEnabled = IsBlurEnabled;
-            var highQuality = HighQualityBlur;
             BitmapSource image = null;
             var requestedSource = newSource;
             var requestVersion = Interlocked.Increment(ref loadRequestVersion);
@@ -303,25 +334,7 @@ namespace Playnite.Controls
 
             currentSource = requestedSource;
 
-            if (blurEnabled)
-            {
-                if (ImageHolder.Effect == null)
-                {
-                    ImageHolder.Effect = new BlurEffect()
-                    {
-                        KernelType = KernelType.Gaussian,
-                        Radius = blurAmount,
-                        RenderingBias = highQuality ? RenderingBias.Quality : RenderingBias.Performance
-                    };
-                }
-            }
-            else
-            {
-                if (ImageHolder.Effect != null)
-                {
-                    ImageHolder.Effect = null;
-                }
-            }
+            UpdateBlur();
 
             if (AnimationEnabled)
             {

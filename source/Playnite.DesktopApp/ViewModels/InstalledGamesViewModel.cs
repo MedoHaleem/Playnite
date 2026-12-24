@@ -484,10 +484,14 @@ namespace Playnite.DesktopApp.ViewModels
                     if (statusSettings.DefaultStatus != Guid.Empty)
                     {
                         added.CompletionStatusId = statusSettings.DefaultStatus;
-                        database.Games.Update(added);
                     }
 
                     addedGames.Add(added);
+                }
+
+                if (statusSettings.DefaultStatus != Guid.Empty)
+                {
+                    database.Games.Update(addedGames);
                 }
 
                 return addedGames;

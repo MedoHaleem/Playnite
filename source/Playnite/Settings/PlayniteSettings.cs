@@ -2331,13 +2331,20 @@ namespace Playnite
             UpdateGridItemHeight();
         }
 
-        private static T LoadSettingFile<T>(string path) where T : class
+        private static T LoadSettingFile<T>(string path, Dictionary<string, string> loadedFiles = null) where T : class
         {
             try
             {
                 if (File.Exists(path))
                 {
-                    return JsonConvert.DeserializeObject<T>(File.ReadAllText(path));
+                    var content = File.ReadAllText(path);
+                    var settings = JsonConvert.DeserializeObject<T>(content);
+                    if (settings != null && loadedFiles != null)
+                    {
+                        loadedFiles[path] = content;
+                    }
+
+                    return settings;
                 }
             }
             catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
@@ -2388,7 +2395,9 @@ namespace Playnite
 
         public static PlayniteSettings LoadSettings()
         {
-            var settings = LoadSettingFile<PlayniteSettings>(PlaynitePaths.ConfigFilePath);
+            var loadedFiles = new Dictionary<string, string>();
+            var settings = LoadSettingFile<PlayniteSettings>(PlaynitePaths.ConfigFilePath, loadedFiles);
+            var loadedVersion = settings?.Version;
             if (settings == null)
             {
                 logger.Warn("No existing settings found.");
@@ -2528,16 +2537,65 @@ namespace Playnite
                 settings.Version = 7;
             }
 
-            settings.WindowPositions = LoadExternalConfig<WindowPositions>(PlaynitePaths.WindowPositionsPath, PlaynitePaths.BackupWindowPositionsPath);
-            settings.Fullscreen = LoadExternalConfig<FullscreenSettings>(PlaynitePaths.FullscreenConfigFilePath, PlaynitePaths.BackupFullscreenConfigFilePath);
-            settings.BackupSettings();
+            settings.WindowPositions = LoadExternalConfig<WindowPositions>(PlaynitePaths.WindowPositionsPath, PlaynitePaths.BackupWindowPositionsPath, loadedFiles);
+            settings.Fullscreen = LoadExternalConfig<FullscreenSettings>(PlaynitePaths.FullscreenConfigFilePath, PlaynitePaths.BackupFullscreenConfigFilePath, loadedFiles);
+            if (loadedVersion == settings.Version && loadedFiles.Count == 3)
+            {
+                BackupTask = Task.Run(() => BackupLoadedFiles(loadedFiles));
+            }
+            else
+            {
+                settings.BackupSettings();
+            }
+
             return settings;
         }
 
-        private static T LoadExternalConfig<T>(string origPath, string backupPath, bool generateDefault = true) where T : class, new()
+        internal static Task BackupTask { get; private set; } = Task.CompletedTask;
+
+        // Settings were loaded without any issue, so the files can be used as a backup without serializing everything again.
+        private static void BackupLoadedFiles(Dictionary<string, string> loadedFiles)
+        {
+            var backupPaths = new Dictionary<string, string>
+            {
+                { PlaynitePaths.ConfigFilePath, PlaynitePaths.BackupConfigFilePath },
+                { PlaynitePaths.WindowPositionsPath, PlaynitePaths.BackupWindowPositionsPath },
+                { PlaynitePaths.FullscreenConfigFilePath, PlaynitePaths.BackupFullscreenConfigFilePath }
+            };
+
+            foreach (var file in loadedFiles)
+            {
+                try
+                {
+                    var backupPath = backupPaths[file.Key];
+                    if (File.Exists(backupPath) && File.ReadAllText(backupPath) == file.Value)
+                    {
+                        continue;
+                    }
+
+                    // Existing backup must not be lost if the application is closed in the middle of this.
+                    var tempPath = backupPath + ".tmp";
+                    FileSystem.WriteStringToFile(tempPath, file.Value);
+                    if (File.Exists(backupPath))
+                    {
+                        File.Replace(tempPath, backupPath, null, true);
+                    }
+                    else
+                    {
+                        File.Move(tempPath, backupPath);
+                    }
+                }
+                catch (Exception e)
+                {
+                    logger.Error(e, $"Failed to backup {file.Key} settings file.");
+                }
+            }
+        }
+
+        private static T LoadExternalConfig<T>(string origPath, string backupPath, Dictionary<string, string> loadedFiles) where T : class, new()
         {
             var name = Path.GetFileName(origPath);
-            var config = LoadSettingFile<T>(origPath);
+            var config = LoadSettingFile<T>(origPath, loadedFiles);
             if (config == null)
             {
                 logger.Warn($"No existing {name} settings found.");
@@ -2545,10 +2603,7 @@ namespace Playnite
                 if (config == null)
                 {
                     logger.Warn($"No {name} settings backup found, creating default ones.");
-                    if (generateDefault)
-                    {
-                        config = new T();
-                    }
+                    config = new T();
                 }
             }
 
@@ -2585,6 +2640,29 @@ namespace Playnite
             }
         }
 
+        internal static FileTarget CreateLogFileTarget(string directory, string name)
+        {
+            return new FileTarget()
+            {
+                FileName = Path.Combine(directory, $"{name}.log"),
+                Layout = "${date:format=dd-MM HH\\:mm\\:ss.fff}|${level:uppercase=true:padding=-5}|${logger}:${message}${onexception:${newline}${exception:format=toString}}",
+                // Opening and closing of the file for every message takes milliseconds of the thread that logs it.
+                // Messages are still written to the disk immediately, so nothing is lost if the application crashes.
+                KeepFileOpen = true,
+                AutoFlush = true,
+                // Seconds. Programs that don't expect the file to be written to can't open it while we have it open,
+                // so it's closed within two seconds after the last message.
+                OpenFileCacheTimeout = 1,
+                // Second Playnite process can be writing to the same file, for example while switching application modes.
+                ConcurrentWrites = true,
+                ArchiveFileName = Path.Combine(directory, name + ".{#####}.log"),
+                ArchiveAboveSize = 4096000,
+                ArchiveNumbering = ArchiveNumberingMode.Sequence,
+                MaxArchiveFiles = 2,
+                Encoding = Encoding.UTF8
+            };
+        }
+
         public static void ConfigureLogger()
         {
             var config = new LoggingConfiguration();
@@ -2598,30 +2676,8 @@ namespace Playnite
 
             config.LoggingRules.Add(new LoggingRule("*", LogLevel.Trace, debugTarget));
 #endif
-            var coreFileTarget = new FileTarget()
-            {
-                FileName = Path.Combine(PlaynitePaths.ConfigRootPath, "playnite.log"),
-                Layout = "${date:format=dd-MM HH\\:mm\\:ss.fff}|${level:uppercase=true:padding=-5}|${logger}:${message}${onexception:${newline}${exception:format=toString}}",
-                KeepFileOpen = false,
-                ArchiveFileName = Path.Combine(PlaynitePaths.ConfigRootPath, "playnite.{#####}.log"),
-                ArchiveAboveSize = 4096000,
-                ArchiveNumbering = ArchiveNumberingMode.Sequence,
-                MaxArchiveFiles = 2,
-                Encoding = Encoding.UTF8
-            };
-
-            var extensionFileTarget = new FileTarget()
-            {
-                FileName = Path.Combine(PlaynitePaths.ConfigRootPath, "extensions.log"),
-                Layout = "${date:format=dd-MM HH\\:mm\\:ss.fff}|${level:uppercase=true:padding=-5}|${logger}:${message}${onexception:${newline}${exception:format=toString}}",
-                KeepFileOpen = false,
-                ArchiveFileName = Path.Combine(PlaynitePaths.ConfigRootPath, "extensions.{#####}.log"),
-                ArchiveAboveSize = 4096000,
-                ArchiveNumbering = ArchiveNumberingMode.Sequence,
-                MaxArchiveFiles = 2,
-                Encoding = Encoding.UTF8
-            };
-
+            var coreFileTarget = CreateLogFileTarget(PlaynitePaths.ConfigRootPath, "playnite");
+            var extensionFileTarget = CreateLogFileTarget(PlaynitePaths.ConfigRootPath, "extensions");
             var allRule = new LoggingRule("*", LogLevel.Trace, coreFileTarget);
             allRule.Filters.Add(new NLog.Filters.ConditionBasedFilter()
             {

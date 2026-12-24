@@ -47,7 +47,8 @@
                            Style="{StaticResource TextBlockBaseStyle}" 
                            TextWrapping="Wrap" />
 
-                <ProgressBar IsIndeterminate="{Binding ProgressArgs.IsIndeterminate}"
+                <ProgressBar x:Name="ProgressMain"
+                             IsIndeterminate="{Binding ProgressArgs.IsIndeterminate}"
                              Value="{Binding ProgressArgs.CurrentProgressValue}"
                              Maximum="{Binding ProgressArgs.ProgressMaxValue}"
                              Visibility="{Binding ProgressArgs.IsIndeterminate, Converter={StaticResource InvertedBooleanToVisibilityConverter}}"

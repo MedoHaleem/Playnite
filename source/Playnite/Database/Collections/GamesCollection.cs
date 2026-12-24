@@ -104,16 +104,7 @@ namespace Playnite.Database
             var result = base.Remove(id);
             db.RemoveFile(item.Icon);
             db.RemoveFile(item.CoverImage);
-
-            if (item.BackgroundImage.IsHttpUrl())
-            {
-                HttpFileCache.ClearCache(item.BackgroundImage);
-            }
-            else
-            {
-                db.RemoveFile(item.BackgroundImage);
-            }
-
+            RemoveBackground(item.BackgroundImage);
             return result;
         }
 
@@ -124,29 +115,23 @@ namespace Playnite.Database
 
         public override bool Remove(IEnumerable<Game> items)
         {
-            foreach (var item in items)
+            var toRemove = items.ToList();
+            toRemove.ForEach(a => logger.Debug($"Removing game {a.Id}"));
+            // Get items from the database in case that passed ones don't have actual metadata.
+            var dbItems = toRemove.Select(a => Get(a.Id) ?? throw new Exception($"Item {a.Id} doesn't exists.")).ToList();
+            var result = base.Remove(toRemove);
+            foreach (var dbItem in dbItems)
             {
-                logger.Debug($"Removing game {item.Id}");
-                // Get item from in case that passed platform doesn't have actual metadata.
-                var dbItem = Get(item.Id);
                 db.RemoveFile(dbItem.Icon);
                 db.RemoveFile(dbItem.CoverImage);
-
-                if (dbItem.BackgroundImage.IsHttpUrl())
-                {
-                    HttpFileCache.ClearCache(dbItem.BackgroundImage);
-                }
-                else
-                {
-                    db.RemoveFile(dbItem.BackgroundImage);
-                }
+                RemoveBackground(dbItem.BackgroundImage);
             }
 
-            var result = base.Remove(items);
             return result;
         }
 
-        public override void Update(Game itemToUpdate)
+        // Returns actions that remove pictures which are not going to be used by the game after it's updated.
+        private IEnumerable<Action> GetPictureCleanup(Game itemToUpdate)
         {
             var dbItem = Get(itemToUpdate.Id);
             if (dbItem is null)
@@ -155,63 +140,59 @@ namespace Playnite.Database
                 // Let it crash afterwards since there are some weird crashes related to this that need further investigation
             }
 
-            if (!dbItem.Icon.IsNullOrEmpty() && dbItem.Icon != itemToUpdate.Icon)
+            if (dbItem.Icon != itemToUpdate.Icon)
             {
-                db.RemoveFile(dbItem.Icon);
+                var icon = dbItem.Icon;
+                yield return () => db.RemoveFile(icon);
             }
 
-            if (!dbItem.CoverImage.IsNullOrEmpty() && dbItem.CoverImage != itemToUpdate.CoverImage)
+            if (dbItem.CoverImage != itemToUpdate.CoverImage)
             {
-                db.RemoveFile(dbItem.CoverImage);
+                var cover = dbItem.CoverImage;
+                yield return () => db.RemoveFile(cover);
             }
 
-            if (!dbItem.BackgroundImage.IsNullOrEmpty() && !dbItem.BackgroundImage.IsHttpUrl() && dbItem.BackgroundImage != itemToUpdate.BackgroundImage)
+            if (dbItem.BackgroundImage != itemToUpdate.BackgroundImage)
             {
-                db.RemoveFile(dbItem.BackgroundImage);
+                var background = dbItem.BackgroundImage;
+                yield return () => RemoveBackground(background);
             }
-            else if (dbItem.BackgroundImage.IsHttpUrl() && dbItem.BackgroundImage != itemToUpdate.BackgroundImage)
-            {
-                HttpFileCache.ClearCache(dbItem.BackgroundImage);
-            }
+        }
 
+        // The change is already saved when this is called, so problems with the cache can't be reported as its failure.
+        private void RemoveBackground(string background)
+        {
+            if (background.IsHttpUrl())
+            {
+                try
+                {
+                    HttpFileCache.ClearCache(background);
+                }
+                catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
+                {
+                    logger.Error(e, $"Failed to remove {background} from cache.");
+                }
+            }
+            else
+            {
+                db.RemoveFile(background);
+            }
+        }
+
+        public override void Update(Game itemToUpdate)
+        {
+            var pictureCleanup = GetPictureCleanup(itemToUpdate).ToList();
             base.Update(itemToUpdate);
+            pictureCleanup.ForEach(a => a());
         }
 
         public override void Update(IEnumerable<Game> itemsToUpdate)
         {
-            foreach (var item in itemsToUpdate)
-            {
-                var dbItem = Get(item.Id);
-                if (dbItem is null)
-                {
-                    logger.Error($"Trying to update game that no longer exists {item.Id}");
-                    // Let it crash afterwards since there are some weird crashes related to this that need further investigation
-                }
-
-                if (!dbItem.Icon.IsNullOrEmpty() && dbItem.Icon != item.Icon)
-                {
-                    db.RemoveFile(dbItem.Icon);
-                }
-
-                if (!dbItem.CoverImage.IsNullOrEmpty() && dbItem.CoverImage != item.CoverImage)
-                {
-                    db.RemoveFile(dbItem.CoverImage);
-                }
-
-                if (!dbItem.BackgroundImage.IsNullOrEmpty())
-                {
-                    if (!dbItem.BackgroundImage.IsHttpUrl() && dbItem.BackgroundImage != item.BackgroundImage)
-                    {
-                        db.RemoveFile(dbItem.BackgroundImage);
-                    }
-                    else if (dbItem.BackgroundImage.IsHttpUrl() && dbItem.BackgroundImage != item.BackgroundImage)
-                    {
-                        HttpFileCache.ClearCache(dbItem.BackgroundImage);
-                    }
-                }
-            }
-
-            base.Update(itemsToUpdate);
+            // Files can be removed only after the change is saved, otherwise games would lose pictures if the update fails.
+            var items = itemsToUpdate.ToList();
+            var pictureCleanup = items.SelectMany(GetPictureCleanup).ToList();
+            base.Update(items);
+            pictureCleanup.ForEach(a => a());
         }
     }
 }

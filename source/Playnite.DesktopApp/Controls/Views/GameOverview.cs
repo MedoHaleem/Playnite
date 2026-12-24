@@ -310,11 +310,12 @@ namespace Playnite.DesktopApp.Controls.Views
             ImageCover = Template.FindName("PART_ImageCover", this) as Image;
             if (ImageCover != null)
             {
-                BindingTools.SetBinding(ImageCover,
-                    Image.SourceProperty,
-                    GetGameBindingPath(nameof(GamesCollectionViewEntry.CoverImageObject)),
-                    converter: new NullToDependencyPropertyUnsetConverter(),
-                    mode: BindingMode.OneWay);
+                GameImagePresenter.Attach(
+                    ImageCover,
+                    GameImageType.Cover,
+                    nameof(GameDetailsViewModel.Game),
+                    false,
+                    mainModel.AppSettings);
                 BindingTools.SetBinding(ImageCover,
                     Image.VisibilityProperty,
                     nameof(GameDetailsViewModel.CoverVisibility),
@@ -324,21 +325,12 @@ namespace Playnite.DesktopApp.Controls.Views
             ImageIcon = Template.FindName("PART_ImageIcon", this) as Image;
             if (ImageIcon != null)
             {
-                var sourceBinding = new PriorityBinding();
-                sourceBinding.Bindings.Add(new Binding()
-                {
-                    Path = new PropertyPath(GetGameBindingPath(nameof(GamesCollectionViewEntry.IconObject))),
-                    Converter = new NullToDependencyPropertyUnsetConverter(),
-                    Mode = BindingMode.OneWay
-                });
-                sourceBinding.Bindings.Add(new Binding()
-                {
-                    Path = new PropertyPath(GetGameBindingPath(nameof(GamesCollectionViewEntry.DefaultIconObject))),
-                    Converter = new NullToDependencyPropertyUnsetConverter(),
-                    Mode = BindingMode.OneWay
-                });
-
-                BindingOperations.SetBinding(ImageIcon, Image.SourceProperty, sourceBinding);
+                GameImagePresenter.Attach(
+                    ImageIcon,
+                    GameImageType.Icon,
+                    nameof(GameDetailsViewModel.Game),
+                    true,
+                    mainModel.AppSettings);
                 BindingTools.SetBinding(ImageIcon,
                     Image.VisibilityProperty,
                     nameof(GameDetailsViewModel.IconVisibility),

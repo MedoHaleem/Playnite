@@ -23,6 +23,8 @@ namespace Playnite.FullscreenApp.Windows
         public ProgressWindow() : base()
         {
             InitializeComponent();
+            // Lets themes stop their endless animations, which would otherwise keep rendering of the application running.
+            Closed += (_, __) => ProgressMain.IsIndeterminate = false;
             WindowTools.ConfigureChildWindow(this);
         }
     }

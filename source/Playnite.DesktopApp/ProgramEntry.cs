@@ -1,5 +1,4 @@
-﻿using CommandLine;
-using Playnite.Common;
+﻿using Playnite.Common;
 using Playnite.SDK;
 using System;
 using System.Collections.Generic;
@@ -17,13 +16,7 @@ namespace Playnite.DesktopApp
         [STAThread]
         public static void Main(string[] args)
         {
-            var cmdLine = new CmdLineOptions();
-            var parsed = Parser.Default.ParseArguments<CmdLineOptions>(Environment.GetCommandLineArgs());
-            if (parsed is Parsed<CmdLineOptions> options)
-            {
-                cmdLine = options.Value;
-            }
-
+            var cmdLine = CmdLineOptions.Parse(args);
             if (!cmdLine.UserDataDir.IsNullOrWhiteSpace())
             {
                 try
@@ -43,9 +36,14 @@ namespace Playnite.DesktopApp
                 }
             }
 
-            FileSystem.CreateDirectory(PlaynitePaths.JitProfilesPath);
-            ProfileOptimization.SetProfileRoot(PlaynitePaths.JitProfilesPath);
-            ProfileOptimization.StartProfile("desktop");
+            // Another instance only passes its arguments to the running one and profile from that would replace a useful one.
+            var isFirstInstance = Process.GetProcesses().Where(a => PlayniteApplication.IsProcessPlayniteProcess(a)).Count() == 1;
+            if ((isFirstInstance && !cmdLine.Shutdown) || cmdLine.MasterInstance)
+            {
+                FileSystem.CreateDirectory(PlaynitePaths.JitProfilesPath);
+                ProfileOptimization.SetProfileRoot(PlaynitePaths.JitProfilesPath);
+                ProfileOptimization.StartProfile("desktop");
+            }
 
             if (Computer.WindowsVersion == WindowsVersion.Win7 || Computer.WindowsVersion == WindowsVersion.Win8)
             {
@@ -76,15 +74,16 @@ namespace Playnite.DesktopApp
                 return;
             }
 
+            // Takes a while and nothing until the first log message needs it.
+            var loggerConfiguration = Task.Run(() => PlayniteSettings.ConfigureLogger());
             SplashScreen splash = null;
-            var procCount = Process.GetProcesses().Where(a => PlayniteApplication.IsProcessPlayniteProcess(a)).Count();
-            if (cmdLine.Start.IsNullOrEmpty() && !cmdLine.HideSplashScreen && procCount == 1)
+            if (cmdLine.Start.IsNullOrEmpty() && !cmdLine.HideSplashScreen && isFirstInstance)
             {
                 splash = new SplashScreen("SplashScreen.png");
                 splash.Show(false);
             }
 
-            PlayniteSettings.ConfigureLogger();
+            loggerConfiguration.GetAwaiter().GetResult();
             LogManager.GetLogger().Info($"App arguments: '{string.Join(",", args)}'");
             var app = new DesktopApplication(() => new App(), splash, cmdLine);
             app.Run();

@@ -611,31 +611,8 @@ namespace Playnite.DesktopApp.ViewModels
                 ProgressActive = true;
                 ProgressStatus = Resources.GetString(LOC.SortingNameAutofillProgress);
 
-                var c = new SortableNameConverter(AppSettings.GameSortingNameRemovedArticles, batchOperation: games.Count > 20);
-                using (Database.BufferedUpdate())
-                {
-                    foreach (var game in games)
-                    {
-                        if (GlobalTaskHandler.CancelToken.Token.IsCancellationRequested)
-                        {
-                            break;
-                        }
-
-                        var dbGame = Database.Games[game.Id];
-                        // This can be null in theory if a user deletes the game while overall library update procedure is in progress.
-                        if (dbGame == null)
-                        {
-                            continue;
-                        }
-
-                        string sortingName = c.Convert(dbGame.Name);
-                        if (sortingName != dbGame.Name)
-                        {
-                            dbGame.SortingName = sortingName;
-                            Database.Games.Update(dbGame);
-                        }
-                    }
-                }
+                GlobalTaskHandler.ProgressTask = Task.Run(() => FillSortingNames(games, GlobalTaskHandler.CancelToken.Token));
+                await GlobalTaskHandler.ProgressTask;
             }
             finally
             {

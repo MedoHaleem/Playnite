@@ -71,13 +71,13 @@ namespace Playnite.DesktopApp.Controls.Views
                 var sourceBinding = new PriorityBinding();
                 sourceBinding.Bindings.Add(new Binding
                 {
-                    Path = new PropertyPath(GetBindingPath(nameof(GamesCollectionViewEntry.IconObject))),
+                    Path = new PropertyPath(GetBindingPath(nameof(GamesCollectionViewEntry.IconObjectCached))),
                     Converter = new NullToDependencyPropertyUnsetConverter(),
                     Mode = BindingMode.OneTime
                 });
                 sourceBinding.Bindings.Add(new Binding
                 {
-                    Path = new PropertyPath(GetBindingPath(nameof(GamesCollectionViewEntry.DefaultIconObject))),
+                    Path = new PropertyPath(GetBindingPath(nameof(GamesCollectionViewEntry.DefaultIconObjectCached))),
                     Mode = BindingMode.OneTime
                 });
 

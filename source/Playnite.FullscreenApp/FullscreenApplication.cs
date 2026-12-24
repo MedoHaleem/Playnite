@@ -2,7 +2,6 @@
 using Playnite.Audio;
 using Playnite.Common;
 using Playnite.Controllers;
-using Playnite.Database;
 using Playnite.FullscreenApp.API;
 using Playnite.FullscreenApp.Markup;
 using Playnite.FullscreenApp.ViewModels;
@@ -17,7 +16,6 @@ using Playnite.Windows;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -112,7 +110,7 @@ namespace Playnite.FullscreenApp
 
         public override void InstantiateApp()
         {
-            Database = new GameDatabase();
+            Database = CreateDatabase();
             Database.SetAsSingletonInstance();
             Controllers = new GameControllerFactory(Database);
             Extensions = new ExtensionFactory(Database, Controllers, GetApiInstance);
@@ -172,8 +170,7 @@ namespace Playnite.FullscreenApp
 
         private async void OpenMainViewAsync()
         {
-            Extensions.LoadPlugins(AppSettings.DisabledPlugins, CmdLine.SafeStartup, AppSettings.DevelExtenions.Where(a => a.Selected == true).Select(a => a.Item).ToList());
-            Extensions.LoadScripts(AppSettings.DisabledPlugins, CmdLine.SafeStartup, AppSettings.DevelExtenions.Where(a => a.Selected == true).Select(a => a.Item).ToList());
+            LoadExtensions(false);
             OnExtensionsLoaded();
 
             try

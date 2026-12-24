@@ -28,6 +28,9 @@ namespace Playnite
             new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         private static readonly ConcurrentDictionary<string, Lazy<BitmapSource>> inFlightDecodes =
             new ConcurrentDictionary<string, Lazy<BitmapSource>>();
+        private const int MaxMissingImages = 2000;
+        private static readonly ConcurrentDictionary<string, byte> missingImages =
+            new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
 
         static ImageSourceManager()
         {
@@ -471,7 +474,7 @@ namespace Playnite
 
             if (isRooted)
             {
-                if (File.Exists(source))
+                if (FileSystem.FileExists(source))
                 {
                     return LoadFromFile(source, cached, cacheKey, loadProperties);
                 }
@@ -481,6 +484,9 @@ namespace Playnite
                     logger.Error("Cannot load database image, database not found.");
                     return null;
                 }
+
+                LogMissingImage(source);
+                return null;
             }
             else
             {
@@ -517,30 +523,22 @@ namespace Playnite
                     return null;
                 }
 
+                LogMissingImage(source);
+                return null;
+            }
+        }
+
+        // Themes are looking for optional files, which don't have to exist, every time some game is selected.
+        private static void LogMissingImage(string source)
+        {
+            if (missingImages.Count >= MaxMissingImages)
+            {
+                missingImages.Clear();
+            }
+
+            if (missingImages.TryAdd(source, 0))
+            {
                 logger.Warn("Image not found in database: " + source);
-                return null;
-            }
-
-            try
-            {
-                var imageData = database.GetFileAsImage(source, loadProperties);
-                if (imageData == null)
-                {
-                    logger.Warn("Image not found in database: " + source);
-                    return null;
-                }
-
-                if (cached)
-                {
-                    AddToCache(source, cacheKey, imageData, loadProperties);
-                }
-
-                return imageData;
-            }
-            catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
-            {
-                logger.Error(exc, $"Failed to get bitmap from {source} database file.");
-                return null;
             }
         }
 

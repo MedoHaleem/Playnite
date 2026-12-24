@@ -36,6 +36,69 @@ namespace Playnite.Tests
         }
 
         [Test]
+        public void SettingsBackupTest()
+        {
+            var originalDir = PlaynitePaths.ConfigRootPath;
+            using (var temp = TempDirectory.Create())
+            {
+                try
+                {
+                    PlaynitePaths.UpdateUserDataDir(temp.TempPath);
+                    PlayniteSettings load()
+                    {
+                        var loaded = PlayniteSettings.LoadSettings();
+                        PlayniteSettings.BackupTask.Wait();
+                        return loaded;
+                    }
+
+                    // Nothing exists
+                    var settings = load();
+                    FileAssert.Exists(PlaynitePaths.BackupConfigFilePath);
+                    settings.Theme = "theme1";
+                    settings.Fullscreen.Theme = "theme2";
+                    settings.WindowPositions.Positions["test"] = new WindowPosition();
+                    settings.SaveSettings();
+
+                    // Files are changed
+                    settings = load();
+                    Assert.AreEqual("theme1", settings.Theme);
+                    FileAssert.AreEqual(PlaynitePaths.ConfigFilePath, PlaynitePaths.BackupConfigFilePath);
+                    FileAssert.AreEqual(PlaynitePaths.FullscreenConfigFilePath, PlaynitePaths.BackupFullscreenConfigFilePath);
+                    FileAssert.AreEqual(PlaynitePaths.WindowPositionsPath, PlaynitePaths.BackupWindowPositionsPath);
+                    Assert.AreEqual(3, Directory.GetFiles(Path.GetDirectoryName(PlaynitePaths.BackupConfigFilePath)).Length);
+
+                    // Files are not changed
+                    var oldTime = new DateTime(2020, 1, 1);
+                    File.SetLastWriteTime(PlaynitePaths.BackupConfigFilePath, oldTime);
+                    load();
+                    Assert.AreEqual(oldTime, File.GetLastWriteTime(PlaynitePaths.BackupConfigFilePath));
+
+                    // Damaged file must not replace the backup
+                    var goodSettings = File.ReadAllText(PlaynitePaths.ConfigFilePath);
+                    foreach (var damaged in new[] { "", "{ \"Theme\": ", goodSettings.Substring(0, goodSettings.Length / 2), "null" })
+                    {
+                        File.WriteAllText(PlaynitePaths.ConfigFilePath, damaged);
+                        File.WriteAllText(PlaynitePaths.FullscreenConfigFilePath, damaged);
+                        settings = load();
+                        Assert.AreEqual("theme1", settings.Theme);
+                        Assert.AreEqual("theme2", settings.Fullscreen.Theme);
+                        Assert.AreEqual("theme1", Serialization.FromJsonFile<PlayniteSettings>(PlaynitePaths.BackupConfigFilePath).Theme);
+                        Assert.AreEqual("theme2", Serialization.FromJsonFile<FullscreenSettings>(PlaynitePaths.BackupFullscreenConfigFilePath).Theme);
+                    }
+
+                    // Settings from older version are backed up after migration
+                    File.WriteAllText(PlaynitePaths.ConfigFilePath, goodSettings.Replace($"\"Version\": {settings.Version}", "\"Version\": 6"));
+                    settings = load();
+                    Assert.AreEqual(settings.Version, Serialization.FromJsonFile<PlayniteSettings>(PlaynitePaths.BackupConfigFilePath).Version);
+                }
+                finally
+                {
+                    PlaynitePaths.UpdateUserDataDir(originalDir);
+                }
+            }
+        }
+
+        [Test]
         public void BackgroundImageAnimationDefaultTest()
         {
             var gpus = Computer.GetGpuVendors();

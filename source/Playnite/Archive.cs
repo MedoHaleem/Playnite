@@ -13,6 +13,14 @@ namespace Playnite
 {
     public static class Archive
     {
+        // Compressing these again takes most of the time and doesn't make them any smaller.
+        private static readonly HashSet<string> compressedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".jxl",
+            ".mp4", ".webm", ".mkv", ".mp3", ".ogg", ".m4a", ".flac",
+            ".zip", ".7z", ".rar", ".gz"
+        };
+
         public static List<string> GetArchiveFiles(string archivePath)
         {
             using (var archive = ArchiveFactory.Open(archivePath))
@@ -34,6 +42,11 @@ namespace Playnite
             return new Tuple<Stream, IDisposable>(entry.OpenEntryStream(), archive);
         }
 
+        private static CompressionLevel GetCompressionLevel(string file)
+        {
+            return compressedFiles.Contains(Path.GetExtension(file)) ? CompressionLevel.NoCompression : CompressionLevel.Optimal;
+        }
+
         public static void CreateEntryFromDirectory(this ZipArchive archive, string directory, string entryName, CancellationToken cancelToken)
         {
             if (cancelToken.IsCancellationRequested)
@@ -48,7 +61,7 @@ namespace Playnite
                     return;
                 }
 
-                archive.CreateEntryFromFile(Paths.FixPathLength(file), Path.Combine(entryName, Path.GetFileName(file)));
+                archive.CreateEntryFromFile(Paths.FixPathLength(file), Path.Combine(entryName, Path.GetFileName(file)), GetCompressionLevel(file));
             }
 
             if (cancelToken.IsCancellationRequested)

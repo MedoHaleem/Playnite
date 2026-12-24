@@ -74,7 +74,7 @@ namespace Playnite.Database
             if (SettingsCollection.Count() == 0)
             {
                 var settings = new FilterPresetsSettings();
-                SettingsCollection.Insert(settings);
+                WriteStorage(() => SettingsCollection.Insert(settings));
                 return settings;
             }
             else
@@ -87,7 +87,7 @@ namespace Playnite.Database
         {
             var oldSettings = GetSettings();
             settings.Id = 0;
-            SettingsCollection.Upsert(settings);
+            WriteStorage(() => SettingsCollection.Upsert(settings));
             OnSettingsUpdated?.Invoke(this, new FilterPresetsSettingsUpdateEvent(oldSettings, settings));
         }
 

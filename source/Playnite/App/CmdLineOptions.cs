@@ -72,6 +72,21 @@ namespace Playnite
         [Option("fullscreenheight")]
         public int FullscreenHeight { get; set; }
 
+        /// <summary>
+        /// Gets options from application arguments.
+        /// </summary>
+        /// <param name="args">Arguments without a path of the application.</param>
+        public static CmdLineOptions Parse(string[] args)
+        {
+            // Playnite is mostly started without any arguments and just initialization of the parser takes a while.
+            if (args.Length > 0 && Parser.Default.ParseArguments<CmdLineOptions>(args) is Parsed<CmdLineOptions> options)
+            {
+                return options.Value;
+            }
+
+            return new CmdLineOptions();
+        }
+
         public override string ToString()
         {
             return Parser.Default.FormatCommandLine(this);

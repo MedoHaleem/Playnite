@@ -17,6 +17,8 @@ using System.Threading;
 using System.Collections.Concurrent;
 using Playnite.Common.Media.Icons;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Threading.Tasks;
 using SdkModels = Playnite.SDK.Models;
 
 namespace Playnite.Database
@@ -115,6 +117,8 @@ namespace Playnite.Database
         private readonly ConcurrentDictionary<string, object> fileLocks = new ConcurrentDictionary<string, object>();
 
         #endregion Locks
+
+        private Task preloadTask;
 
         #region Paths
 
@@ -269,27 +273,91 @@ namespace Playnite.Database
 
         #region Initialization
 
+        private List<(IStoredCollection collection, string path)> GetStoredCollections()
+        {
+            return new List<(IStoredCollection, string)>
+            {
+                ((IStoredCollection)Platforms, PlatformsDirectoryPath),
+                ((IStoredCollection)Emulators, EmulatorsDirectoryPath),
+                ((IStoredCollection)Genres, GenresDirectoryPath),
+                ((IStoredCollection)Companies, CompaniesDirectoryPath),
+                ((IStoredCollection)Tags, TagsDirectoryPath),
+                ((IStoredCollection)Categories, CategoriesDirectoryPath),
+                ((IStoredCollection)AgeRatings, AgeRatingsDirectoryPath),
+                ((IStoredCollection)Series, SeriesDirectoryPath),
+                ((IStoredCollection)Regions, RegionsDirectoryPath),
+                ((IStoredCollection)Sources, SourcesDirectoryPath),
+                ((IStoredCollection)Features, FeaturesDirectoryPath),
+                ((IStoredCollection)Games, GamesDirectoryPath),
+                (SoftwareApps, ToolsDirectoryPath),
+                ((IStoredCollection)GameScanners, GameScannersDirectoryPath),
+                ((IStoredCollection)FilterPresets, FilterPresetsDirectoryPath),
+                ((IStoredCollection)ImportExclusions, ImportExclusionsDirectoryPath),
+                ((IStoredCollection)CompletionStatuses, CompletionStatusesDirectoryPath)
+            };
+        }
+
+        /// <summary>
+        /// Creates database for specified path and starts reading it on background, so that <see cref="OpenDatabase"/> has less to do.
+        /// Until that's called the database behaves the same way as if nothing was read.
+        /// </summary>
+        /// <remarks>
+        /// Collections are intentionally read one after another, sharing of BSON mapper between threads is not safe.
+        /// </remarks>
+        internal static GameDatabase CreateAndPreload(string path)
+        {
+            var database = new GameDatabase(path);
+            database.preloadTask = Task.Run(database.PreloadCollections);
+            return database;
+        }
+
+        private void PreloadCollections()
+        {
+            try
+            {
+                if (DatabasePath.IsNullOrEmpty() || !File.Exists(DatabaseFileSettingsPath) || GetMigrationRequired(DatabasePath) ||
+                    GetSettingsFromDbPath(DatabasePath)?.Version > NewFormatVersion)
+                {
+                    return;
+                }
+
+                using (new ExecutionTimer("DatabasePreloadCollections"))
+                {
+                    foreach (var (collection, collectionPath) in GetStoredCollections())
+                    {
+                        collection.Preload(collectionPath);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                // OpenDatabase then reads everything from scratch. Only that is allowed to repair damaged files.
+                logger.Warn(e, "Failed to read library ahead of time.");
+                GetStoredCollections().ForEach(a => a.collection.DropPreloaded());
+            }
+        }
+
+        private void DropPreloadedCollections()
+        {
+            if (preloadTask != null)
+            {
+                preloadTask.Wait();
+                preloadTask = null;
+                GetStoredCollections().ForEach(a => a.collection.DropPreloaded());
+            }
+        }
+
         private void LoadCollections()
         {
             using (var timer = new ExecutionTimer("DatabaseLoadCollections"))
             {
-                (Platforms as PlatformsCollection).InitializeCollection(PlatformsDirectoryPath);
-                (Emulators as EmulatorsCollection).InitializeCollection(EmulatorsDirectoryPath);
-                (Genres as GenresCollection).InitializeCollection(GenresDirectoryPath);
-                (Companies as CompaniesCollection).InitializeCollection(CompaniesDirectoryPath);
-                (Tags as TagsCollection).InitializeCollection(TagsDirectoryPath);
-                (Categories as CategoriesCollection).InitializeCollection(CategoriesDirectoryPath);
-                (AgeRatings as AgeRatingsCollection).InitializeCollection(AgeRatingsDirectoryPath);
-                (Series as SeriesCollection).InitializeCollection(SeriesDirectoryPath);
-                (Regions as RegionsCollection).InitializeCollection(RegionsDirectoryPath);
-                (Sources as GamesSourcesCollection).InitializeCollection(SourcesDirectoryPath);
-                (Features as FeaturesCollection).InitializeCollection(FeaturesDirectoryPath);
-                (Games as GamesCollection).InitializeCollection(GamesDirectoryPath);
-                SoftwareApps.InitializeCollection(ToolsDirectoryPath);
-                (GameScanners as GameScannersCollection).InitializeCollection(GameScannersDirectoryPath);
-                (FilterPresets as FilterPresetsCollection).InitializeCollection(FilterPresetsDirectoryPath);
-                (ImportExclusions as ImportExclusionsCollection).InitializeCollection(ImportExclusionsDirectoryPath);
-                (CompletionStatuses as CompletionStatusesCollection).InitializeCollection(CompletionStatusesDirectoryPath);
+                preloadTask?.Wait();
+                foreach (var (collection, collectionPath) in GetStoredCollections())
+                {
+                    collection.InitializeCollection(collectionPath);
+                }
+
+                preloadTask = null;
 
                 Games.ItemUpdated += Games_ItemUpdated;
                 Games.ItemCollectionChanged += Games_ItemCollectionChanged;
@@ -417,6 +485,7 @@ namespace Playnite.Database
 
         public void Dispose()
         {
+            DropPreloadedCollections();
             if (!IsOpen)
             {
                 return;
@@ -474,7 +543,12 @@ namespace Playnite.Database
                 throw new Exception("Cannot change database path when database is open.");
             }
 
-            DatabasePath = GetFullDbPath(path);
+            var newPath = GetFullDbPath(path);
+            if (newPath != DatabasePath)
+            {
+                DropPreloadedCollections();
+                DatabasePath = newPath;
+            }
         }
 
         public static string GetFullDbPath(string path)
@@ -503,6 +577,30 @@ namespace Playnite.Database
         }
 
         public void OpenDatabase()
+        {
+            try
+            {
+                OpenDatabaseFiles();
+            }
+            catch
+            {
+                // Don't leave library files locked if they are not going to be used.
+                DropPreloadedCollections();
+                throw;
+            }
+
+            IsOpen = true;
+            if (PlayniteApplication.Current != null)
+            {
+                PlayniteApplication.Current.SyncContext.Send((_) => DatabaseOpened?.Invoke(this, null), null);
+            }
+            else
+            {
+                DatabaseOpened?.Invoke(this, null);
+            }
+        }
+
+        private void OpenDatabaseFiles()
         {
             if (string.IsNullOrEmpty(DatabasePath))
             {
@@ -635,16 +733,6 @@ namespace Playnite.Database
                 });
 
                 filters.IsEventsEnabled = true;
-            }
-
-            IsOpen = true;
-            if (PlayniteApplication.Current != null)
-            {
-                PlayniteApplication.Current.SyncContext.Send((_) => DatabaseOpened?.Invoke(this, null), null);
-            }
-            else
-            {
-                DatabaseOpened?.Invoke(this, null);
             }
         }
 
@@ -998,6 +1086,12 @@ namespace Playnite.Database
             {
                 lock (GetFileLock(dbPath))
                 {
+                    // Much faster than failing to open the file.
+                    if (!FileSystem.FileExists(filePath))
+                    {
+                        return null;
+                    }
+
                     try
                     {
                         memStream = FileSystem.ReadFileToMemoryStreamSafe(filePath);
@@ -1193,6 +1287,13 @@ namespace Playnite.Database
 
         public Game ImportGame(GameMetadata game, Guid pluginId)
         {
+            var toAdd = CreateImportedGame(game, pluginId);
+            Games.Add(toAdd);
+            return toAdd;
+        }
+
+        private Game CreateImportedGame(GameMetadata game, Guid pluginId)
+        {
             var toAdd = GameInfoToGame(game, pluginId);
 
             if (game.Icon != null)
@@ -1211,12 +1312,36 @@ namespace Playnite.Database
             }
 
             toAdd.IncludeLibraryPluginAction = true;
-            Games.Add(toAdd);
             return toAdd;
+        }
+
+        // Libraries can return games that they are still downloading, so an error can come after some games were already returned.
+        private static List<GameMetadata> GetLibraryGames(LibraryPlugin library, CancellationToken cancelToken, out ExceptionDispatchInfo error)
+        {
+            error = null;
+            var games = new List<GameMetadata>();
+            try
+            {
+                foreach (var game in library.GetGames(new LibraryGetGamesArgs { CancelToken = cancelToken }) ?? new List<GameMetadata>())
+                {
+                    games.Add(game);
+                }
+            }
+            catch (Exception e)
+            {
+                error = ExceptionDispatchInfo.Capture(e);
+            }
+
+            return games;
         }
 
         public List<Game> ImportGames(LibraryPlugin library, CancellationToken cancelToken, PlaytimeImportMode playtimeImportMode)
         {
+            // Libraries can take a long time to download their data and changes made by a user would not show up until the end of buffered update.
+            var customizedImport = library.Properties?.HasCustomizedGameImport == true;
+            ExceptionDispatchInfo libraryError = null;
+            var libraryGames = customizedImport ? null : GetLibraryGames(library, cancelToken, out libraryError);
+
             using (BufferedUpdate())
             {
                 var statusSettings = GetCompletionStatusSettings();
@@ -1239,7 +1364,7 @@ namespace Playnite.Database
                     return updated;
                 }
 
-                if (library.Properties?.HasCustomizedGameImport == true)
+                if (customizedImport)
                 {
                     var importedGames = library.ImportGames(new LibraryImportGamesArgs { CancelToken = cancelToken })?.ToList() ?? new List<Game>();
                     foreach (var game in importedGames)
@@ -1252,7 +1377,17 @@ namespace Playnite.Database
                 else
                 {
                     var addedGames = new List<Game>();
-                    foreach (var newGame in library.GetGames(new LibraryGetGamesArgs { CancelToken = cancelToken }) ?? new List<GameMetadata>())
+                    var existingGames = new Dictionary<string, Game>();
+                    string getGameKey(string gameId) => gameId ?? "\0";
+                    foreach (var game in Games)
+                    {
+                        if (game.PluginId == library.Id && !existingGames.ContainsKey(getGameKey(game.GameId)))
+                        {
+                            existingGames.Add(getGameKey(game.GameId), game);
+                        }
+                    }
+
+                    foreach (var newGame in libraryGames)
                     {
                         if (ImportExclusions[ImportExclusionItem.GetId(newGame.GameId, library.Id)] != null)
                         {
@@ -1260,7 +1395,12 @@ namespace Playnite.Database
                             continue;
                         }
 
-                        var existingGame = Games.FirstOrDefault(a => a.GameId == newGame.GameId && a.PluginId == library.Id);
+                        // Importing can take a while because of images, game could have been removed in the meantime.
+                        if (existingGames.TryGetValue(getGameKey(newGame.GameId), out var existingGame) && !Games.ContainsItem(existingGame.Id))
+                        {
+                            existingGame = null;
+                        }
+
                         if (existingGame == null)
                         {
                             logger.Info(string.Format("Adding new game {0} from {1} plugin", newGame.GameId, library.Name));
@@ -1277,12 +1417,11 @@ namespace Playnite.Database
                                     }
                                 }
 
-                                var importedGame = ImportGame(newGame, library.Id);
+                                var importedGame = CreateImportedGame(newGame, library.Id);
+                                updateCompletionStatus(importedGame, statusSettings);
+                                Games.Add(importedGame);
+                                existingGames[getGameKey(newGame.GameId)] = importedGame;
                                 addedGames.Add(importedGame);
-                                if (updateCompletionStatus(importedGame, statusSettings))
-                                {
-                                    Games.Update(importedGame);
-                                }
                             }
                             catch (Exception e) when (!PlayniteEnvironment.ThrowAllErrors)
                             {
@@ -1345,6 +1484,7 @@ namespace Playnite.Database
                         }
                     }
 
+                    libraryError?.Throw();
                     return addedGames;
                 }
             }

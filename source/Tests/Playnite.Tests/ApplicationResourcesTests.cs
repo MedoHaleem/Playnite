@@ -9,6 +9,9 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media.Imaging;
 
 namespace Playnite.Tests
 {
@@ -78,17 +81,59 @@ namespace Playnite.Tests
             File.WriteAllText(path, $"<ResourceDictionary {ns}>{content}</ResourceDictionary>");
         }
 
-        private AddonLoadError ApplyTheme()
+        private AddonLoadError ApplyTheme(bool parseInBackground)
         {
             var theme = new ThemeManifest { Id = "test", Name = "test", DirectoryName = "test", DirectoryPath = tempDir.TempPath };
-            return ThemeManager.ApplyTheme(Application.Current, theme, ApplicationMode.Desktop);
+            ThemeXamlFiles parsedFiles = null;
+            if (parseInBackground)
+            {
+                var paths = ThemeManager.GetThemeXamlFiles(theme, ApplicationMode.Desktop);
+                CollectionAssert.IsSubsetOf(files.Select(a => Path.Combine(defaultDir, a)), paths);
+                CollectionAssert.IsSubsetOf(files.Select(a => Path.Combine(tempDir.TempPath, a)).Where(File.Exists), paths);
+                ThemeXamlFiles.InitializeControls();
+                parsedFiles = new ThemeXamlFiles(paths);
+            }
+
+            return ThemeManager.ApplyTheme(Application.Current, theme, ApplicationMode.Desktop, parsedFiles);
         }
 
         [Test]
-        public void ThemeOverridesDefaultResourcesTest()
+        public void ParsedFilesAreTheSameAsLoadedFilesTest()
+        {
+            var file = Path.Combine(tempDir.TempPath, "test.xaml");
+            WriteDictionary(file,
+                "<BitmapImage x:Key=\"image\" UriSource=\"images/test.png\" CacheOption=\"OnLoad\" />" +
+                "<ControlTemplate x:Key=\"template\" TargetType=\"Button\"><Border x:Name=\"Main\" Tag=\"{Binding Test}\"><ContentPresenter /></Border></ControlTemplate>" +
+                "<Style x:Uid=\"style1\" TargetType=\"Button\"><Setter Property=\"Template\" Value=\"{StaticResource template}\" /></Style>");
+            Directory.CreateDirectory(Path.Combine(tempDir.TempPath, "images"));
+            File.Copy(Path.Combine(PlaynitePaths.ProgramPath, "Resources", "Images", "applogo.png"), Path.Combine(tempDir.TempPath, "images", "test.png"));
+
+            var missing = Path.Combine(tempDir.TempPath, "missing.xaml");
+            ThemeXamlFiles.InitializeControls();
+            var parsedFiles = new ThemeXamlFiles(new[] { file, missing });
+            Assert.IsFalse(parsedFiles.TryLoad(missing, out _));
+            Assert.IsFalse(parsedFiles.TryLoad(Path.Combine(tempDir.TempPath, "unknown.xaml"), out _));
+            Assert.IsTrue(parsedFiles.TryLoad(file, out var content));
+            var parsed = (ResourceDictionary)content;
+            var loaded = new ResourceDictionary { Source = new Uri(file) };
+            CollectionAssert.AreEquivalent(loaded.Keys, parsed.Keys);
+            foreach (var dictionary in new[] { loaded, parsed })
+            {
+                Assert.IsTrue(((BitmapSource)dictionary["image"]).PixelWidth > 1);
+                var style = (Style)dictionary[typeof(Button)];
+                Assert.AreSame(dictionary["template"], ((Setter)style.Setters[0]).Value);
+                var border = (Border)((ControlTemplate)dictionary["template"]).LoadContent();
+                Assert.AreEqual("Main", border.Name);
+                Assert.AreEqual("Test", BindingOperations.GetBinding(border, FrameworkElement.TagProperty).Path.Path);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ThemeOverridesDefaultResourcesTest(bool parseInBackground)
         {
             WriteDictionary(Path.Combine(tempDir.TempPath, files[0]), String("color", "theme"));
-            Assert.AreEqual(AddonLoadError.None, ApplyTheme());
+            Assert.AreEqual(AddonLoadError.None, ApplyTheme(parseInBackground));
 
             Assert.AreEqual("theme", Resources["color"]);
             Assert.AreEqual("default", Resources["defaultOnly"]);
@@ -102,27 +147,31 @@ namespace Playnite.Tests
             Assert.AreEqual("default", Resources["defaultOnly"]);
         }
 
-        [TestCase("<ResourceDictionary")]
-        [TestCase("<ResourceDictionary " + ns + "><Style x:Key=\"a\" TargetType=\"FrameworkElement\" BasedOn=\"{StaticResource missing}\" /></ResourceDictionary>")]
-        [TestCase("<ResourceDictionary " + ns + "><Missing x:Key=\"a\" /></ResourceDictionary>")]
-        public void BrokenThemeKeepsOriginalResourcesTest(string brokenFile)
+        [Test]
+        public void BrokenThemeKeepsOriginalResourcesTest(
+            [Values(
+                "<ResourceDictionary",
+                "<ResourceDictionary " + ns + "><Style x:Key=\"a\" TargetType=\"FrameworkElement\" BasedOn=\"{StaticResource missing}\" /></ResourceDictionary>",
+                "<ResourceDictionary " + ns + "><Missing x:Key=\"a\" /></ResourceDictionary>")] string brokenFile,
+            [Values] bool parseInBackground)
         {
             var before = Resources.MergedDictionaries.ToList();
             WriteDictionary(Path.Combine(tempDir.TempPath, files[0]), String("color", "theme"));
             File.WriteAllText(Path.Combine(tempDir.TempPath, files[1]), brokenFile);
 
-            Assert.AreEqual(AddonLoadError.Uknown, ApplyTheme());
+            Assert.AreEqual(AddonLoadError.Uknown, ApplyTheme(parseInBackground));
             CollectionAssert.AreEqual(before, Resources.MergedDictionaries);
             Assert.DoesNotThrow(() => File.Delete(Path.Combine(tempDir.TempPath, files[1])), "Broken file can't stay locked");
             Assert.IsNull(Resources["color"]);
         }
 
-        [Test]
-        public void ThemeFileWithoutDictionaryIsSkippedTest()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ThemeFileWithoutDictionaryIsSkippedTest(bool parseInBackground)
         {
             File.WriteAllText(Path.Combine(tempDir.TempPath, files[0]), $"<Style {ns} />");
             WriteDictionary(Path.Combine(tempDir.TempPath, files[1]), String("color", "theme"));
-            Assert.AreEqual(AddonLoadError.None, ApplyTheme());
+            Assert.AreEqual(AddonLoadError.None, ApplyTheme(parseInBackground));
             Assert.AreEqual("theme", Resources["color"]);
         }
 

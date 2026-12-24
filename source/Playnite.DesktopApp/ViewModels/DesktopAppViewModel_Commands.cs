@@ -1,4 +1,5 @@
 ﻿using Playnite.DesktopApp.Windows;
+using Playnite.Plugins;
 using Playnite.SDK;
 using Playnite.SDK.Exceptions;
 using Playnite.SDK.Models;
@@ -312,7 +313,8 @@ namespace Playnite.DesktopApp.ViewModels
 
             ReloadScriptsCommand = new RelayCommand<object>((f) =>
             {
-                Extensions.LoadScripts(AppSettings.DisabledPlugins, App.CmdLine.SafeStartup, AppSettings.DevelExtenions.Where(a => a.Selected == true).Select(a => a.Item).ToList());
+                var develExtensions = AppSettings.DevelExtenions.Where(a => a.Selected == true).Select(a => a.Item).ToList();
+                Extensions.LoadScripts(AppSettings.DisabledPlugins, App.CmdLine.SafeStartup, ExtensionFactory.GetInstalledManifests(develExtensions));
             }, new KeyGesture(Key.F12));
 
             ShowGameSideBarCommand = new RelayCommand<GamesCollectionViewEntry>((f) =>

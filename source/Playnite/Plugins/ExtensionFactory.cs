@@ -268,7 +268,9 @@ namespace Playnite.Plugins
                 }
             }
 
-            if (Directory.Exists(PlaynitePaths.ExtensionsProgramPath))
+            // Both folders are the same one in portable installation.
+            if (!string.Equals(PlaynitePaths.ExtensionsProgramPath, PlaynitePaths.ExtensionsUserDataPath, StringComparison.OrdinalIgnoreCase) &&
+                Directory.Exists(PlaynitePaths.ExtensionsProgramPath))
             {
                 var enumerator = new SafeFileEnumerator(PlaynitePaths.ExtensionsProgramPath, PlaynitePaths.ExtensionManifestFileName, SearchOption.AllDirectories);
                 foreach (var desc in enumerator)
@@ -322,11 +324,11 @@ namespace Playnite.Plugins
             return true;
         }
 
-        public bool LoadScripts(List<string> ignoreList, bool builtInOnly, List<string> externals)
+        public bool LoadScripts(List<string> ignoreList, bool builtInOnly, List<ExtensionManifest> installedManifests)
         {
             var allSuccess = true;
             DisposeScripts();
-            var manifests = GetInstalledManifests(externals).Where(a => a.Type == ExtensionType.Script && !ignoreList.Contains(a.Id)).ToList();
+            var manifests = installedManifests.Where(a => a.Type == ExtensionType.Script && !ignoreList.Contains(a.Id)).ToList();
             foreach (var desc in manifests)
             {
                 if (desc.Id.IsNullOrWhiteSpace())
@@ -390,14 +392,14 @@ namespace Playnite.Plugins
             return allSuccess;
         }
 
-        public void LoadPlugins(List<string> ignoreList, bool builtInOnly, List<string> externals)
+        public void LoadPlugins(List<string> ignoreList, bool builtInOnly, List<ExtensionManifest> installedManifests)
         {
             if (Plugins.HasItems())
             {
                 throw new Exception("Plugin can be loaded only once!");
             }
 
-            var manifests = GetInstalledManifests(externals).Where(a => a.Type != ExtensionType.Script && ignoreList?.Contains(a.Id) != true).ToList();
+            var manifests = installedManifests.Where(a => a.Type != ExtensionType.Script && ignoreList?.Contains(a.Id) != true).ToList();
             foreach (var desc in manifests)
             {
                 if (desc.Id.IsNullOrEmpty())

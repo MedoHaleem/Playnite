@@ -12,6 +12,7 @@ using Playnite.SDK.Plugins;
 using Playnite.Windows;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -550,6 +551,42 @@ namespace Playnite.ViewModels
             await UpdateLibrary(AppSettings.DownloadMetadataOnImport, updateLibs, updateEmu);
         }
 
+        protected void FillSortingNames(List<Game> games, CancellationToken cancelToken)
+        {
+            var converter = new SortableNameConverter(AppSettings.GameSortingNameRemovedArticles, batchOperation: games.Count > 20);
+            using (Database.BufferedUpdate())
+            {
+                foreach (var game in games)
+                {
+                    if (cancelToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    // This can be null in theory if a user deletes the game while overall library update procedure is in progress.
+                    var dbGame = Database.Games[game.Id];
+                    if (dbGame == null)
+                    {
+                        continue;
+                    }
+
+                    var sortingName = converter.Convert(dbGame.Name);
+                    if (sortingName != dbGame.Name)
+                    {
+                        dbGame.SortingName = sortingName;
+                        try
+                        {
+                            Database.Games.Update(dbGame);
+                        }
+                        catch (Exception e) when (Database.Games[game.Id] == null)
+                        {
+                            Logger.Warn(e, $"{game.Name} was removed while its sorting name was being filled.");
+                        }
+                    }
+                }
+            }
+        }
+
         public async Task UpdateLibrary(bool metaForNewGames, bool updateIntegrations, bool updateEmu)
         {
             if (!GameAdditionAllowed)
@@ -590,13 +627,8 @@ namespace Playnite.ViewModels
                     AppSettings.LastEmuLibraryUpdateCheck = DateTimes.Now;
                 }
 
-                if (AppSettings.ScanLibInstallSizeOnLibUpdate)
-                {
-                    UpdateGamesInstallSizes(token, Database.Games, LOC.ProgressScanningGamesInstallSize);
-                }
-
                 return addedGames;
-            }, metaForNewGames);
+            }, metaForNewGames, true);
         }
 
         public async Task UpdateLibrary(LibraryPlugin plugin)
@@ -606,16 +638,7 @@ namespace Playnite.ViewModels
                 return;
             }
 
-            await UpdateLibraryData((token) =>
-            {
-                var addedGames = ImportLibraryGames(plugin, token);
-                if (AppSettings.ScanLibInstallSizeOnLibUpdate)
-                {
-                    UpdateGamesInstallSizes(token, Database.Games, LOC.ProgressScanningGamesInstallSize);
-                }
-
-                return addedGames;
-            }, AppSettings.DownloadMetadataOnImport);
+            await UpdateLibraryData((token) => ImportLibraryGames(plugin, token), AppSettings.DownloadMetadataOnImport, true);
         }
 
         public void UpdateGamesInstallSizes(CancellationToken token, IEnumerable<Game> games, string progressMessageLocKey)
@@ -623,6 +646,31 @@ namespace Playnite.ViewModels
             if (token.IsCancellationRequested)
             {
                 return;
+            }
+
+            var scannedGames = new List<Game>();
+            void saveScannedGames()
+            {
+                using (Database.Games.BufferedUpdate())
+                {
+                    foreach (var game in scannedGames)
+                    {
+                        try
+                        {
+                            // User can delete some of the games during the scan.
+                            if (Database.Games[game.Id] != null)
+                            {
+                                Database.Games.Update(game);
+                            }
+                        }
+                        catch (Exception e)
+                        {
+                            Logger.Error(e, $"Failed to save install size of {game.Name}.");
+                        }
+                    }
+                }
+
+                scannedGames.Clear();
             }
 
             try
@@ -633,31 +681,41 @@ namespace Playnite.ViewModels
 
                 Logger.Info($"Starting Library Install Size scan");
                 ProgressStatus = Resources.GetString(progressMessageLocKey);
-                using (Database.Games.BufferedUpdate())
+                // Scan can take a minute and changes made by user in the meantime have to be visible right away,
+                // therefore updates from the whole database can't be buffered until the end.
+                var saveWatch = Stopwatch.StartNew();
+                foreach (var game in games)
                 {
-                    foreach (var game in games)
+                    if (token.IsCancellationRequested)
                     {
-                        if (token.IsCancellationRequested)
-                        {
-                            Logger.Info($"Library Install Size scan was cancelled");
-                            break;
-                        }
+                        Logger.Info($"Library Install Size scan was cancelled");
+                        break;
+                    }
 
-                        if (Database.Games[game.Id] == null)
-                        {
-                            continue; // This can happen if a user deleted game after import before we got here
-                        }
+                    if (Database.Games[game.Id] == null)
+                    {
+                        continue; // This can happen if a user deleted game after import before we got here
+                    }
 
-                        try
+                    try
+                    {
+                        var lastScan = game.LastSizeScanDate;
+                        App.GamesEditor.UpdateGameSize(game, false, false, true);
+                        if (game.LastSizeScanDate != lastScan)
                         {
-                            App.GamesEditor.UpdateGameSize(game, false, true, true);
+                            scannedGames.Add(game);
                         }
-                        catch (Exception e)
-                        {
-                            Logger.Error(e, $"Failed to calculate install size for {game.InstallDirectory}");
-                        }
+                    }
+                    catch (Exception e)
+                    {
+                        Logger.Error(e, $"Failed to calculate install size for {game.InstallDirectory}");
+                    }
 
-                        ProgressValue++;
+                    ProgressValue++;
+                    if (saveWatch.ElapsedMilliseconds > 5000)
+                    {
+                        saveScannedGames();
+                        saveWatch.Restart();
                     }
                 }
 
@@ -666,6 +724,7 @@ namespace Playnite.ViewModels
             finally
             {
                 ProgressActive = false;
+                saveScannedGames();
             }
         }
 
@@ -724,16 +783,7 @@ namespace Playnite.ViewModels
 
         public async Task UpdateEmulationLibrary(GameScannerConfig config)
         {
-            await UpdateLibraryData((token) =>
-            {
-                var addedGames = ImportEmulatedGames(config, token);
-                if (AppSettings.ScanLibInstallSizeOnLibUpdate)
-                {
-                    UpdateGamesInstallSizes(token, addedGames, LOC.ProgressScanningImportedGamesInstallSize);
-                }
-
-                return addedGames;
-            }, AppSettings.DownloadMetadataOnImport);
+            await UpdateLibraryData((token) => ImportEmulatedGames(config, token), AppSettings.DownloadMetadataOnImport, false);
         }
 
         public async Task UpdateEmulationLibrary()
@@ -746,16 +796,11 @@ namespace Playnite.ViewModels
                     addedGames.AddRange(ImportEmulatedGames(scanConfig, token));
                 }
 
-                if (AppSettings.ScanLibInstallSizeOnLibUpdate)
-                {
-                    UpdateGamesInstallSizes(token, addedGames, LOC.ProgressScanningImportedGamesInstallSize);
-                }
-
                 return addedGames;
-            }, AppSettings.DownloadMetadataOnImport);
+            }, AppSettings.DownloadMetadataOnImport, false);
         }
 
-        private async Task UpdateLibraryData(Func<CancellationToken, List<Game>> updateAction, bool downloadMetadata)
+        private async Task UpdateLibraryData(Func<CancellationToken, List<Game>> updateAction, bool downloadMetadata, bool scanSizeOfAllGames)
         {
             if (GlobalTaskHandler.ProgressTask != null && GlobalTaskHandler.ProgressTask.Status == TaskStatus.Running)
             {
@@ -784,6 +829,14 @@ namespace Playnite.ViewModels
                     ProgressActive = true;
                     ProgressStatus = Resources.GetString(LOC.ProgressLibImportFinish);
                     Thread.Sleep(1000);
+
+                    // Metadata download doesn't ask for the size of installed games that already have one, scanned size is more accurate.
+                    if (addedGames.Any() && AppSettings.ScanLibInstallSizeOnLibUpdate)
+                    {
+                        UpdateGamesInstallSizes(GlobalTaskHandler.CancelToken.Token, addedGames, LOC.ProgressScanningImportedGamesInstallSize);
+                        ProgressActive = true;
+                    }
+
                     if (addedGames.Any() && downloadMetadata)
                     {
                         Logger.Info($"Downloading metadata for {addedGames.Count} new games.");
@@ -806,29 +859,17 @@ namespace Playnite.ViewModels
                     {
                         Logger.Info($"Setting Sorting Name for {addedGames.Count} new games.");
                         ProgressStatus = Resources.GetString(LOC.SortingNameAutofillProgress);
-                        var c = new SortableNameConverter(AppSettings.GameSortingNameRemovedArticles, batchOperation: addedGames.Count > 20);
-                        using (Database.BufferedUpdate())
-                        {
-                            foreach (var game in addedGames)
-                            {
-                                if (GlobalTaskHandler.CancelToken.IsCancellationRequested)
-                                {
-                                    break;
-                                }
+                        FillSortingNames(addedGames, GlobalTaskHandler.CancelToken.Token);
+                    }
 
-                                if (Database.Games[game.Id] == null)
-                                {
-                                    continue; // This can happen if a user deleted game after import before we got here
-                                }
-
-                                string sortingName = c.Convert(game.Name);
-                                if (sortingName != game.Name)
-                                {
-                                    game.SortingName = sortingName;
-                                    Database.Games.Update(game);
-                                }
-                            }
-                        }
+                    // Can take more than a minute, new games should not wait for their covers that long.
+                    if (scanSizeOfAllGames && AppSettings.ScanLibInstallSizeOnLibUpdate)
+                    {
+                        var addedIds = addedGames.Select(a => a.Id).ToHashSet();
+                        UpdateGamesInstallSizes(
+                            GlobalTaskHandler.CancelToken.Token,
+                            Database.Games.Where(a => !addedIds.Contains(a.Id)).ToList(),
+                            LOC.ProgressScanningGamesInstallSize);
                     }
                 });
 

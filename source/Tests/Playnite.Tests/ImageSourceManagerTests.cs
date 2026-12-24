@@ -58,5 +58,32 @@ namespace Playnite.Tests
                 Assert.AreEqual(typeof(BitmapImage), result.GetType());
             }
         }
+
+        [Test]
+        public void FileCreatedAfterFailedLoadTest()
+        {
+            var file = Path.Combine(PlaynitePaths.ProgramPath, "Resources", "Images", "applogo.png");
+            using (var temp = TempDirectory.Create())
+            using (var db = new GameDatabase(temp.TempPath))
+            {
+                db.OpenDatabase();
+                ImageSourceManager.SetDatabase(db);
+                var imageDir = Path.Combine(temp.TempPath, "files", "test");
+                var images = new[] { Path.Combine(imageDir, "rooted.png"), Path.Combine("test", "relative.png") };
+                foreach (var image in images)
+                {
+                    Assert.IsNull(ImageSourceManager.GetImage(image, true));
+                    Assert.IsNull(ImageSourceManager.GetImage(image, true));
+                }
+
+                FileSystem.CreateDirectory(imageDir);
+                File.Copy(file, Path.Combine(imageDir, "rooted.png"));
+                File.Copy(file, Path.Combine(imageDir, "relative.png"));
+                foreach (var image in images)
+                {
+                    Assert.IsNotNull(ImageSourceManager.GetImage(image, true));
+                }
+            }
+        }
     }
 }

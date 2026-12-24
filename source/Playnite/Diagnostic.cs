@@ -193,34 +193,10 @@ namespace Playnite
                         }
                     }
 
-                    void addCefLog(string logPath, ZipArchive archiveObj)
-                    {
-                        try
-                        {
-                            var cefEntry = archive.CreateEntry(Path.GetFileName(logPath));
-                            using (var cefS = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                            using (var writer = new StreamWriter(cefEntry.Open()))
-                            {
-                                cefS.CopyTo(writer.BaseStream);
-                            }
-                        }
-                        catch (Exception e)
-                        {
-                            logger.Error(e, "Failed to pack CEF log.");
-                        }
-                    }
-
                     // Add log files
                     foreach (var logFile in Directory.GetFiles(PlaynitePaths.ConfigRootPath, "*.log", SearchOption.TopDirectoryOnly))
                     {
-                        if (Path.GetFileName(logFile) == "cef.log" || Path.GetFileName(logFile) == "debug.log")
-                        {
-                            addCefLog(logFile, archive);
-                        }
-                        else
-                        {
-                            archive.CreateEntryFromFile(logFile, Path.GetFileName(logFile));
-                        }
+                        AddLogFile(archive, logFile);
                     }
                 }
             }
@@ -242,9 +218,30 @@ namespace Playnite
                     }
                     else
                     {
-                        archive.CreateEntryFromFile(logFile, Path.GetFileName(logFile));
+                        AddLogFile(archive, logFile);
                     }
                 }
+            }
+        }
+
+        // Log files are being written to by this and possibly other processes, so they can't be opened exclusively.
+        private static void AddLogFile(ZipArchive archive, string logPath)
+        {
+            try
+            {
+                using (var logStream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var entry = archive.CreateEntry(Path.GetFileName(logPath));
+                    entry.LastWriteTime = File.GetLastWriteTime(logPath);
+                    using (var entryStream = entry.Open())
+                    {
+                        logStream.CopyTo(entryStream);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, $"Failed to pack log file {logPath}.");
             }
         }
 

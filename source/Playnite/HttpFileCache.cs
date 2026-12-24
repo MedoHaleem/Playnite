@@ -3,6 +3,7 @@ using Playnite.Common.Web;
 using Playnite.SDK;
 using Playnite.Settings;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -15,7 +16,7 @@ namespace Playnite
     public class HttpFileCache
     {
         private static ILogger logger = LogManager.GetLogger();
-        private static readonly object cacheLock = new object();
+        private static readonly ConcurrentDictionary<string, object> serverLocks = new ConcurrentDictionary<string, object>();
 
         public static string CacheDirectory { get; set; } = PlaynitePaths.ImagesCachePath;
 
@@ -27,6 +28,25 @@ namespace Playnite
             return md5 + extension;
         }
 
+        // Slow server must not block access to images from other places, but only one image is downloaded from each server at the same time.
+        // The number of connections to one server is limited and waiting for a free one counts towards the time limit of a request.
+        private static object GetServerLock(string url)
+        {
+            return serverLocks.GetOrAdd(new Uri(url).Authority, _ => new object());
+        }
+
+        private static bool IsCached(string url, string cacheFile)
+        {
+            var file = new FileInfo(cacheFile);
+            if (file.Exists && file.Length != 0)
+            {
+                logger.Debug($"Returning {url} from file cache {cacheFile}.");
+                return true;
+            }
+
+            return false;
+        }
+
         public static string GetWebFile(string url)
         {
             if (string.IsNullOrEmpty(url))
@@ -35,20 +55,28 @@ namespace Playnite
             }
 
             var cacheFile = Path.Combine(CacheDirectory, GetFileNameFromUrl(url));
-            lock (cacheLock)
+            if (IsCached(url, cacheFile))
             {
-                if (File.Exists(cacheFile) && (new FileInfo(cacheFile)).Length != 0)
+                return cacheFile;
+            }
+
+            lock (GetServerLock(url))
+            {
+                if (IsCached(url, cacheFile))
                 {
-                    logger.Debug($"Returning {url} from file cache {cacheFile}.");
                     return cacheFile;
                 }
                 else
                 {
                     FileSystem.CreateDirectory(CacheDirectory);
 
+                    // The file must not be visible to others until it's complete, not even when Playnite is closed during the download.
+                    var tempFile = cacheFile + ".tmp";
                     try
                     {
-                        HttpDownloader.DownloadFile(url, cacheFile);
+                        HttpDownloader.DownloadFile(url, tempFile);
+                        File.Delete(cacheFile);
+                        File.Move(tempFile, cacheFile);
                         return cacheFile;
                     }
                     catch (WebException e)
@@ -79,9 +107,9 @@ namespace Playnite
                 return;
             }
 
-            lock (cacheLock)
+            var cacheFile = Path.Combine(CacheDirectory, GetFileNameFromUrl(url));
+            lock (GetServerLock(url))
             {
-                var cacheFile = Path.Combine(CacheDirectory, GetFileNameFromUrl(url));
                 if (File.Exists(cacheFile))
                 {
                     logger.Debug($"Removing {url} from file cache: {cacheFile}");

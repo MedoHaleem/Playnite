@@ -30,10 +30,6 @@
                                     <DoubleAnimation Storyboard.TargetProperty="(Rectangle.RenderTransform).(RotateTransform.Angle)"
                                         To="360" Duration="0:0:05" RepeatBehavior="Forever" />
                                 </Storyboard>
-                                <Storyboard x:Key="VisibleOff">
-                                    <DoubleAnimation Storyboard.TargetProperty="(Rectangle.RenderTransform).(RotateTransform.Angle)"
-                                        To="0" Duration="0:0:0"/>
-                                </Storyboard>
                             </Ellipse.Resources>
                             <Ellipse.RenderTransform>
                                 <RotateTransform />
@@ -46,10 +42,11 @@
                                                 <Condition Property="IsVisible" Value="True"/>
                                             </MultiTrigger.Conditions>
                                             <MultiTrigger.EnterActions>
-                                                <BeginStoryboard Storyboard="{StaticResource VisibleOn}"/>
+                                                <BeginStoryboard x:Name="VisibleAnimation" Storyboard="{StaticResource VisibleOn}"/>
                                             </MultiTrigger.EnterActions>
                                             <MultiTrigger.ExitActions>
-                                                <BeginStoryboard Storyboard="{StaticResource VisibleOff}"/>
+                                                <!-- Animation has to be removed, otherwise it would keep rendering of the whole application running even if it's not visible. -->
+                                                <RemoveStoryboard BeginStoryboardName="VisibleAnimation"/>
                                             </MultiTrigger.ExitActions>
                                         </MultiTrigger>
                                     </Style.Triggers>

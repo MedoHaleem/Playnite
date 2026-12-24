@@ -660,6 +660,7 @@ namespace Playnite.DesktopApp.ViewModels
                 ? new SortableNameConverter(appSettings.GameSortingNameRemovedArticles, IsMultiGameEdit)
                 : null;
             
+            var updatedGames = new List<Game>();
             database.Games.BeginBufferUpdate();
             foreach (var game in gamesToUpdate)
             {
@@ -941,9 +942,10 @@ namespace Playnite.DesktopApp.ViewModels
                     continue;
                 }
 
-                database.Games.Update(game);
+                updatedGames.Add(game);
             }
 
+            database.Games.Update(updatedGames);
             database.Games.EndBufferUpdate();
             ignoreClosingEvent = true;
             CloseView(true, alreadyClosing);

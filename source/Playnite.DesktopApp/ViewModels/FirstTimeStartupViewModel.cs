@@ -249,7 +249,7 @@ namespace Playnite.DesktopApp.ViewModels
                 }
 
                 ExtensionInstaller.InstallExtensionQueue();
-                extensions.LoadPlugins(null, false, null);
+                extensions.LoadPlugins(null, false, ExtensionFactory.GetInstalledManifests());
                 foreach (var lib in extensions.LibraryPlugins)
                 {
                     selectedPlugins.Add(new PluginSettingsItem

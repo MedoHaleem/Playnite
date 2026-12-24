@@ -45,7 +45,7 @@ namespace Playnite.Database
             if (SettingsCollection.Count() == 0)
             {
                 var settings = new CompletionStatusSettings();
-                SettingsCollection.Insert(settings);
+                WriteStorage(() => SettingsCollection.Insert(settings));
                 return settings;
             }
             else
@@ -57,7 +57,7 @@ namespace Playnite.Database
         public void SetSettings(CompletionStatusSettings settings)
         {
             settings.Id = 0;
-            SettingsCollection.Upsert(settings);
+            WriteStorage(() => SettingsCollection.Upsert(settings));
         }
 
         public static void MapLiteDbEntities(LiteDB.BsonMapper mapper)
@@ -67,11 +67,9 @@ namespace Playnite.Database
 
         private void RemoveUsage(Guid statusId)
         {
-            foreach (var game in db.Games.Where(a => a.CompletionStatusId == statusId))
-            {
-                game.CompletionStatusId = Guid.Empty;
-                db.Games.Update(game);
-            }
+            var games = db.Games.Where(a => a.CompletionStatusId == statusId).ToList();
+            games.ForEach(game => game.CompletionStatusId = Guid.Empty);
+            db.Games.Update(games);
         }
 
         public override bool Remove(CompletionStatus itemToRemove)

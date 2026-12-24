@@ -24,6 +24,7 @@ namespace Playnite.Database
 
         private void RemoveUsage(Guid companyId)
         {
+            var modifiedGames = new List<Game>();
             foreach (var game in db.Games)
             {
                 var modified = false;
@@ -41,9 +42,11 @@ namespace Playnite.Database
 
                 if (modified)
                 {
-                    db.Games.Update(game);
+                    modifiedGames.Add(game);
                 }
             }
+
+            db.Games.Update(modifiedGames);
         }
 
         public override bool Remove(Company itemToRemove)

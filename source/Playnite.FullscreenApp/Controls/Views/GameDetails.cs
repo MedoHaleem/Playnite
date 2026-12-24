@@ -1,7 +1,6 @@
 ﻿using Playnite.Behaviors;
 using Playnite.Common;
 using Playnite.Controls;
-using Playnite.Converters;
 using Playnite.FullscreenApp.Markup;
 using Playnite.FullscreenApp.ViewModels;
 using Playnite.Input;
@@ -149,19 +148,7 @@ namespace Playnite.FullscreenApp.Controls.Views
                 ImageCover = Template.FindName("PART_ImageCover", this) as Image;
                 if (ImageCover != null)
                 {
-                    var sourceBinding = new PriorityBinding();
-                    sourceBinding.Bindings.Add(new Binding()
-                    {
-                        Path = new PropertyPath(nameof(GamesCollectionViewEntry.CoverImageObject)),
-                        Converter = new NullToDependencyPropertyUnsetConverter()
-                    });
-                    sourceBinding.Bindings.Add(new Binding()
-                    {
-                        Path = new PropertyPath(nameof(GamesCollectionViewEntry.DefaultCoverImageObject)),
-                        Converter = new NullToDependencyPropertyUnsetConverter()
-                    });
-
-                    BindingOperations.SetBinding(ImageCover, Image.SourceProperty, sourceBinding);
+                    GameImagePresenter.Attach(ImageCover, GameImageType.Cover, null, true, mainModel.AppSettings);
                 }
 
                 ImageBackground = Template.FindName("PART_ImageBackground", this) as FadeImage;

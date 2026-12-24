@@ -90,7 +90,40 @@ namespace Playnite
             }
         }
 
-        public static AddonLoadError ApplyTheme(Application app, ThemeManifest theme, ApplicationMode mode)
+        public static bool IsDefaultTheme(string themeId)
+        {
+            return themeId == DefaultDesktopThemeId || themeId == DefaultFullscreenThemeId;
+        }
+
+        /// <summary>
+        /// Gets the latest installed version of a theme.
+        /// </summary>
+        public static ThemeManifest GetTheme(ApplicationMode mode, string themeId)
+        {
+            return GetAvailableThemes(mode).Where(a => a.Id == themeId).OrderByDescending(a => a.Version).FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Gets XAML files needed to apply a theme, including files from the default theme.
+        /// </summary>
+        internal static List<string> GetThemeXamlFiles(ThemeManifest theme, ApplicationMode mode)
+        {
+            var files = new List<string>();
+            var defaultPath = Path.Combine(PlaynitePaths.ThemesProgramPath, mode.GetDescription(), DefaultThemeDirName);
+            foreach (var defaultFile in Directory.GetFiles(defaultPath, "*.xaml", SearchOption.AllDirectories))
+            {
+                files.Add(defaultFile);
+                var themeFile = Path.Combine(theme.DirectoryPath, defaultFile.Substring(defaultPath.Length + 1));
+                if (File.Exists(themeFile))
+                {
+                    files.Add(themeFile);
+                }
+            }
+
+            return files;
+        }
+
+        public static AddonLoadError ApplyTheme(Application app, ThemeManifest theme, ApplicationMode mode, ThemeXamlFiles parsedFiles = null)
         {
             if (theme.Id.IsNullOrEmpty())
             {
@@ -141,7 +174,7 @@ namespace Playnite
                 foreach (var themeXamlFile in acceptableXamls)
                 {
                     currentPath = Path.Combine(PlaynitePaths.ThemesProgramPath, mode.GetDescription(), DefaultThemeDirName, themeXamlFile);
-                    var defaultDir = LoadThemeResources(currentPath);
+                    var defaultDir = LoadThemeResources(currentPath, parsedFiles);
                     if (defaultDir != null)
                     {
                         app.Resources.MergedDictionaries.Add(defaultDir);
@@ -153,7 +186,7 @@ namespace Playnite
                         continue;
                     }
 
-                    var themeDir = LoadThemeResources(currentPath);
+                    var themeDir = LoadThemeResources(currentPath, parsedFiles);
                     if (themeDir != null)
                     {
                         app.Resources.MergedDictionaries.Add(themeDir);
@@ -207,8 +240,13 @@ namespace Playnite
             return AddonLoadError.None;
         }
 
-        private static ResourceDictionary LoadThemeResources(string path)
+        private static ResourceDictionary LoadThemeResources(string path, ThemeXamlFiles parsedFiles)
         {
+            if (parsedFiles != null && parsedFiles.TryLoad(path, out var content))
+            {
+                return content as ResourceDictionary;
+            }
+
             try
             {
                 // Setting the source loads the file.

@@ -31,21 +31,30 @@ namespace Playnite.Database
 
         private void RemoveUsage(Guid id)
         {
+            var modifiedGames = new List<Game>();
             foreach (var game in db.Games)
             {
                 if (game.GameActions.HasItems())
                 {
+                    var modified = false;
                     foreach (var action in game.GameActions)
                     {
                         if (action?.Type == GameActionType.Emulator && action?.EmulatorId == id)
                         {
                             action.EmulatorId = Guid.Empty;
                             action.EmulatorProfileId = null;
-                            db.Games.Update(game);
+                            modified = true;
                         }
+                    }
+
+                    if (modified)
+                    {
+                        modifiedGames.Add(game);
                     }
                 }
             }
+
+            db.Games.Update(modifiedGames);
         }
 
         public override bool Remove(Emulator itemToRemove)

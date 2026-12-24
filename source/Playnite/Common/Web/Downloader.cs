@@ -1,6 +1,8 @@
 ﻿using Playnite.SDK;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -42,13 +44,93 @@ namespace Playnite.Common.Web
     // We should be using HttpClient but that's not very safe changes for P10 right now.
     public class CustomWebClient : WebClient
     {
+        // Time without any response or data, total time of a download is not limited.
+        internal static int InactivityTimeout { get; set; } = 30 * 1000;
+        private static readonly Stopwatch clock = Stopwatch.StartNew();
+        // Server -> time when some data were received from it. The number of connections to one server is limited,
+        // a download that waits for a free one must not be canceled while others are receiving data.
+        private static readonly ConcurrentDictionary<string, long> serverActivity = new ConcurrentDictionary<string, long>();
+        private string server = string.Empty;
+
         protected override WebRequest GetWebRequest(Uri address)
         {
             var request = base.GetWebRequest(address);
             if (request != null)
                 request.Timeout = 15 * 1000;
 
+            if (request is HttpWebRequest httpRequest)
+            {
+                httpRequest.ReadWriteTimeout = InactivityTimeout;
+                // Requests waiting for a connection would be sent ahead via one that's in use and their timeout would close it.
+                httpRequest.Pipelined = false;
+            }
+
+            server = address.Authority;
             return request;
+        }
+
+        /// <summary>
+        /// Runs asynchronous download, web requests don't have any time limit for these.
+        /// </summary>
+        /// <exception cref="WebException">Server stopped responding, status is set to <see cref="WebExceptionStatus.Timeout"/>.</exception>
+        public async Task<T> RunWithTimeoutAsync<T>(Func<CustomWebClient, Task<T>> download)
+        {
+            var started = clock.ElapsedMilliseconds;
+            var timedOut = false;
+            bool isInactive()
+            {
+                serverActivity.TryGetValue(server, out var lastActivity);
+                return clock.ElapsedMilliseconds - Math.Max(started, lastActivity) > InactivityTimeout;
+            }
+
+            void cancelInactive(object state)
+            {
+                if (isInactive())
+                {
+                    Volatile.Write(ref timedOut, true);
+                    CancelAsync();
+                }
+            }
+
+            // Progress is reported via this context. If that's a UI thread that was busy for a while then it still has
+            // progress events waiting in front of our check, so we don't cancel a download that's actually running.
+            var context = SynchronizationContext.Current;
+            DownloadProgressChanged += (_, __) => serverActivity[server] = clock.ElapsedMilliseconds;
+            using (new System.Threading.Timer(_ =>
+            {
+                if (!isInactive())
+                {
+                    return;
+                }
+
+                if (context == null)
+                {
+                    cancelInactive(null);
+                }
+                else
+                {
+                    context.Post(cancelInactive, null);
+                }
+            }, null, InactivityTimeout, Math.Max(100, InactivityTimeout / 10)))
+            {
+                try
+                {
+                    return await download(this).ConfigureAwait(false);
+                }
+                catch (Exception e) when (Volatile.Read(ref timedOut))
+                {
+                    throw new WebException("The server stopped responding.", e, WebExceptionStatus.Timeout, (e as WebException)?.Response);
+                }
+            }
+        }
+
+        public Task DownloadFileWithTimeoutAsync(string url, string path)
+        {
+            return RunWithTimeoutAsync(async client =>
+            {
+                await client.DownloadFileTaskAsync(new Uri(url), path).ConfigureAwait(false);
+                return true;
+            });
         }
     }
 
@@ -94,7 +176,7 @@ namespace Playnite.Common.Web
                 using (var registration = cancelToken.Register(() => webClient.CancelAsync()))
                 {
                     webClient.Headers.Add("User-Agent", playniteUserAgent);
-                    return Task.Run(async () => await webClient.DownloadStringTaskAsync(url)).GetAwaiter().GetResult();
+                    return Task.Run(() => webClient.RunWithTimeoutAsync(client => client.DownloadStringTaskAsync(url))).GetAwaiter().GetResult();
                 }
             }
             catch (WebException ex) when (ex.Status == WebExceptionStatus.RequestCanceled)
@@ -203,7 +285,7 @@ namespace Playnite.Common.Web
                 using (var registration = cancelToken.Register(() => webClient.CancelAsync()))
                 {
                     webClient.Headers.Add("User-Agent", playniteUserAgent);
-                    Task.Run(async () => await webClient.DownloadFileTaskAsync(new Uri(url), path)).Wait();
+                    Task.Run(() => webClient.DownloadFileWithTimeoutAsync(url, path)).Wait();
                 }
             }
             catch (WebException ex) when (ex.Status == WebExceptionStatus.RequestCanceled)
@@ -225,7 +307,7 @@ namespace Playnite.Common.Web
                 webClient.Headers.Add("User-Agent", playniteUserAgent);
                 webClient.DownloadProgressChanged += (s, e) => progressHandler(e);
                 webClient.DownloadFileCompleted += (s, e) => webClient.Dispose();
-                await webClient.DownloadFileTaskAsync(url, path);
+                await webClient.DownloadFileWithTimeoutAsync(url, path);
             }
         }
 

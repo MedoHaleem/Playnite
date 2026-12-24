@@ -1,6 +1,6 @@
 ﻿using Playnite.Behaviors;
 using Playnite.Common;
-using Playnite.Converters;
+using Playnite.Controls;
 using Playnite.FullscreenApp.ViewModels;
 using Playnite.SDK;
 using System;
@@ -11,7 +11,6 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 
 namespace Playnite.FullscreenApp.Controls.Views
 {
@@ -85,19 +84,7 @@ namespace Playnite.FullscreenApp.Controls.Views
             ImageCover = Template.FindName("PART_ImageCover", this) as Image;
             if (ImageCover != null)
             {
-                var sourceBinding = new PriorityBinding();
-                sourceBinding.Bindings.Add(new Binding()
-                {
-                    Path = new PropertyPath($"{nameof(GameStatusViewModel.Game)}.{nameof(GamesCollectionViewEntry.CoverImageObject)}"),
-                    Converter = new NullToDependencyPropertyUnsetConverter()
-                });
-                sourceBinding.Bindings.Add(new Binding()
-                {
-                    Path = new PropertyPath($"{nameof(GameStatusViewModel.Game)}.{nameof(GamesCollectionViewEntry.DefaultCoverImageObject)}"),
-                    Converter = new NullToDependencyPropertyUnsetConverter()
-                });
-
-                BindingOperations.SetBinding(ImageCover, Image.SourceProperty, sourceBinding);
+                GameImagePresenter.Attach(ImageCover, GameImageType.Cover, nameof(GameStatusViewModel.Game), true, mainModel.AppSettings);
             }
         }
     }

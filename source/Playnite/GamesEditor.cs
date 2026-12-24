@@ -79,6 +79,7 @@ namespace Playnite
         private readonly ConcurrentDictionary<Guid, DateTime> gameStartups = new ConcurrentDictionary<Guid, DateTime>();
         private readonly ConcurrentDictionary<Guid, IPowerShellRuntime> scriptRuntimes = new ConcurrentDictionary<Guid, IPowerShellRuntime>();
         private readonly IActionSelector actionSelector;
+        private readonly JumpListUpdater jumpListUpdater = new JumpListUpdater();
         private bool wasHdrEnabled;
 
         public PlayniteApplication Application;
@@ -767,13 +768,8 @@ namespace Playnite
 
         public void SetHideGames(List<Game> games, bool state)
         {
-            using (Database.BufferedUpdate())
-            {
-                foreach (var game in games)
-                {
-                    SetHideGame(game, state);
-                }
-            }
+            games.ForEach(game => game.Hidden = state);
+            Database.Games.Update(games);
         }
 
         public void SetHdrSupport(Game game, bool state)
@@ -784,13 +780,8 @@ namespace Playnite
 
         public void SetHdrSupport(List<Game> games, bool state)
         {
-            using (Database.BufferedUpdate())
-            {
-                foreach (var game in games)
-                {
-                    SetHdrSupport(game, state);
-                }
-            }
+            games.ForEach(game => game.EnableSystemHdr = state);
+            Database.Games.Update(games);
         }
 
         public void ToggleHideGame(Game game)
@@ -801,13 +792,8 @@ namespace Playnite
 
         public void ToggleHideGames(List<Game> games)
         {
-            using (Database.BufferedUpdate())
-            {
-                foreach (var game in games)
-                {
-                    ToggleHideGame(game);
-                }
-            }
+            games.ForEach(game => game.Hidden = !game.Hidden);
+            Database.Games.Update(games);
         }
 
         public void SetFavoriteGame(Game game, bool state)
@@ -818,13 +804,8 @@ namespace Playnite
 
         public void SetFavoriteGames(List<Game> games, bool state)
         {
-            using (Database.BufferedUpdate())
-            {
-                foreach (var game in games)
-                {
-                    SetFavoriteGame(game, state);
-                }
-            }
+            games.ForEach(game => game.Favorite = state);
+            Database.Games.Update(games);
         }
 
         public void ToggleHdrGame(Game game)
@@ -841,13 +822,8 @@ namespace Playnite
 
         public void ToggleFavoriteGame(List<Game> games)
         {
-            using (Database.BufferedUpdate())
-            {
-                foreach (var game in games)
-                {
-                    ToggleFavoriteGame(game);
-                }
-            }
+            games.ForEach(game => game.Favorite = !game.Favorite);
+            Database.Games.Update(games);
         }
 
         public void SetCompletionStatus(Game game, CompletionStatus status)
@@ -861,13 +837,9 @@ namespace Playnite
 
         public void SetCompletionStatus(List<Game> games, CompletionStatus status)
         {
-            using (Database.BufferedUpdate())
-            {
-                foreach (var game in games)
-                {
-                    SetCompletionStatus(game, status);
-                }
-            }
+            var toUpdate = games.Where(a => a.CompletionStatusId != status.Id).ToList();
+            toUpdate.ForEach(game => game.CompletionStatusId = status.Id);
+            Database.Games.Update(toUpdate);
         }
 
         public void RemoveGame(Game game)
@@ -987,6 +959,7 @@ namespace Playnite
                 }
             }
 
+            var exclusions = new Dictionary<Guid, ImportExclusionItem>();
             foreach (var game in games.ToList())
             {
                 if (Database.Games[game.Id] == null)
@@ -998,11 +971,16 @@ namespace Playnite
                 if (addToExclusionList && !game.IsCustomGame)
                 {
                     var exclusion = new ImportExclusionItem(game.GameId, game.Name, game.PluginId, Extensions.GetLibraryPlugin(game.PluginId)?.Name);
-                    if (Database.ImportExclusions[exclusion.Id] == null)
+                    if (Database.ImportExclusions[exclusion.Id] == null && !exclusions.ContainsKey(exclusion.Id))
                     {
-                        Database.ImportExclusions.Add(exclusion);
+                        exclusions.Add(exclusion.Id, exclusion);
                     }
                 }
+            }
+
+            if (exclusions.Count > 0)
+            {
+                Database.ImportExclusions.Add(exclusions.Values.ToList());
             }
 
             Database.Games.Remove(games);
@@ -1213,10 +1191,7 @@ namespace Playnite
         {
             try
             {
-                var jumpList = new JumpList();
-                jumpList.ShowFrequentCategory = false;
-                jumpList.ShowRecentCategory = false;
-
+                var jumpItems = new List<JumpTask>();
                 if (AppSettings.QuickLaunchItems > 0)
                 {
                     var catString = resources.GetString(LOC.QuickFilterRecentlyPlayed);
@@ -1241,30 +1216,24 @@ namespace Playnite
                             task.IconResourcePath = lastGame.GetRawExecutablePath();
                         }
 
-                        jumpList.JumpItems.Add(task);
+                        jumpItems.Add(task);
                     }
 
                     if (Application.Mode == ApplicationMode.Desktop)
-                        jumpList.JumpItems.Add(new JumpTask
+                        jumpItems.Add(new JumpTask
                         {
                             Title = resources.GetString(LOC.MenuOpenFullscreen),
                             ApplicationPath = PlaynitePaths.FullscreenExecutablePath
                         });
                     else
-                        jumpList.JumpItems.Add(new JumpTask
+                        jumpItems.Add(new JumpTask
                         {
                             Title = resources.GetString(LOC.BackToDesktopMode),
                             ApplicationPath = PlaynitePaths.DesktopExecutablePath
                         });
-
-                    JumpList.SetJumpList(System.Windows.Application.Current, jumpList);
-                }
-                else
-                {
-                    JumpList.SetJumpList(System.Windows.Application.Current, new JumpList());
                 }
 
-                jumpList.Apply();
+                jumpListUpdater.Update(jumpItems);
             }
             catch (Exception exc) when (!PlayniteEnvironment.ThrowAllErrors)
             {

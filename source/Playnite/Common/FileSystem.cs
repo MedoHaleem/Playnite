@@ -399,18 +399,18 @@ namespace Playnite.Common
 
         public static long GetDirectorySize(string path, bool getSizeOnDisk)
         {
-            return GetDirectorySize(new DirectoryInfo(Paths.FixPathLength(path)), getSizeOnDisk);
+            uint clusterSize = 0;
+            return GetDirectorySize(path, getSizeOnDisk, ref clusterSize);
         }
 
-        private static long GetDirectorySize(DirectoryInfo dirInfo, bool getSizeOnDisk)
+        private static long GetDirectorySize(string path, bool getSizeOnDisk, ref uint clusterSize)
         {
             long size = 0;
+            FileSystemInfo[] content;
             try
             {
-                foreach (FileInfo fileInfo in dirInfo.GetFiles())
-                {
-                    size += getSizeOnDisk ? GetFileSizeOnDisk(fileInfo) : GetFileSize(fileInfo);
-                }
+                // Getting files and directories separately would read the whole directory twice.
+                content = new DirectoryInfo(Paths.FixPathLength(path)).GetFileSystemInfos();
             }
             catch (DirectoryNotFoundException)
             {
@@ -421,14 +421,16 @@ namespace Playnite.Common
                 return size;
             }
 
-            foreach (DirectoryInfo subdirInfo in dirInfo.GetDirectories())
+            foreach (var item in content)
             {
-                if (!IsDirectorySubdirSafeToRecurse(subdirInfo))
+                if (item is FileInfo fileInfo)
                 {
-                    continue;
+                    size += getSizeOnDisk ? GetFileSizeOnDisk(fileInfo, ref clusterSize) : GetFileSize(fileInfo);
                 }
-
-                size += GetDirectorySize(subdirInfo.FullName, getSizeOnDisk);
+                else if (item is DirectoryInfo subdirInfo && IsDirectorySubdirSafeToRecurse(subdirInfo))
+                {
+                    size += GetDirectorySize(subdirInfo.FullName, getSizeOnDisk, ref clusterSize);
+                }
             }
 
             return size;
@@ -440,6 +442,13 @@ namespace Playnite.Common
         }
 
         public static long GetFileSizeOnDisk(FileInfo fileInfo)
+        {
+            uint clusterSize = 0;
+            return GetFileSizeOnDisk(fileInfo, ref clusterSize);
+        }
+
+        // Cluster size is the same for all files from the same drive, it's detected if 0 is passed.
+        private static long GetFileSizeOnDisk(FileInfo fileInfo, ref uint clusterSize)
         {
             // Method will fail if file is a symlink that has a target
             // that does not exist. To avoid, we can check its lenght before continuing
@@ -457,13 +466,17 @@ namespace Playnite.Common
             }
 
             // From https://stackoverflow.com/a/3751135
-            int result = Kernel32.GetDiskFreeSpaceW(fileInfo.Directory.Root.FullName, out uint sectorsPerCluster, out uint bytesPerSector, out _, out _);
-            if (result == 0)
+            if (clusterSize == 0)
             {
-                throw new System.ComponentModel.Win32Exception();
+                int result = Kernel32.GetDiskFreeSpaceW(fileInfo.Directory.Root.FullName, out uint sectorsPerCluster, out uint bytesPerSector, out _, out _);
+                if (result == 0)
+                {
+                    throw new System.ComponentModel.Win32Exception();
+                }
+
+                clusterSize = sectorsPerCluster * bytesPerSector;
             }
 
-            uint clusterSize = sectorsPerCluster * bytesPerSector;
             uint losize = Kernel32.GetCompressedFileSizeW(Paths.FixPathLength(fileInfo.FullName), out uint hosize);
             int error = Marshal.GetLastWin32Error();
             if (losize == 0xFFFFFFFF && error != 0)

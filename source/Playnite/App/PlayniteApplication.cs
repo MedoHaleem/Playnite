@@ -45,6 +45,8 @@ namespace Playnite
         private AddonLoadError themeLoadError = AddonLoadError.None;
         private ThemeManifest customTheme;
         private readonly Dictionary<string, Assembly> magickAssemblies = new Dictionary<string, Assembly>();
+        private Task<GameDatabase> databasePreload;
+        private Task<List<ExtensionManifest>> installedExtensions;
 
         private bool isActive;
         public bool IsActive
@@ -74,7 +76,8 @@ namespace Playnite
         public Action<PlayniteUriEventArgs> AppUriHandler { get; set; }
         public static Application CurrentNative { get; private set; }
         public static PlayniteApplication Current { get; private set; }
-        public ServicesClient ServicesClient { get; private set; }
+        private readonly Lazy<ServicesClient> servicesClient = new Lazy<ServicesClient>(() => new ServicesClient());
+        public ServicesClient ServicesClient => servicesClient.Value;
         public MainViewModelBase MainModelBase { get; set; }
         public List<ExtensionInstallResult> ExtensionsInstallResult { get; set; }
         public NotificationsAPI Notifications { get; }
@@ -128,6 +131,9 @@ namespace Playnite
                 }
             }
 
+            PlayniteSettings.MigrateSettingsConfig();
+            var startupLoader = new StartupLoader(mode);
+
 #if !DEBUG
             if (FileSystem.FileExists(PlaynitePaths.SafeStartupFlagFile))
             {
@@ -150,6 +156,12 @@ namespace Playnite
             // because MessageBox forces WPF to initialize and fire startup app events.
             CurrentNative = appInitializer();
             CurrentNative.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            // Restore can replace theme files.
+            if (!CmdLine.SafeStartup && !CmdLine.ForceDefaultTheme && CmdLine.Backup.IsNullOrEmpty() && CmdLine.RestoreBackup.IsNullOrEmpty())
+            {
+                startupLoader.LoadTheme();
+            }
+
             SyncContext = new DispatcherSynchronizationContext(CurrentNative.Dispatcher);
             SynchronizationContext.SetSynchronizationContext(SyncContext);
             appMutex = new Mutex(true, instanceMuxet);
@@ -173,8 +185,7 @@ namespace Playnite
                 logger.Error(exc, "Failed to start pipe service.");
             }
 
-            PlayniteSettings.MigrateSettingsConfig();
-            AppSettings = PlayniteSettings.LoadSettings();
+            AppSettings = startupLoader.GetSettings();
             Commands.GlobalCommands.AppSettings = AppSettings;
             NLogLogger.IsTraceEnabled = AppSettings.TraceLogEnabled;
 
@@ -189,7 +200,6 @@ namespace Playnite
 
             if (!CmdLine.Backup.IsNullOrEmpty() || !CmdLine.RestoreBackup.IsNullOrEmpty())
             {
-                ServicesClient = new ServicesClient();
                 CurrentNative.SessionEnding += Application_SessionEnding;
                 CurrentNative.Exit += Application_Exit;
                 CurrentNative.Startup += Application_Startup;
@@ -250,7 +260,6 @@ namespace Playnite
                     return;
                 }
 
-                ServicesClient = new ServicesClient();
                 CurrentNative.SessionEnding += Application_SessionEnding;
                 CurrentNative.Exit += Application_Exit;
                 CurrentNative.Startup += Application_Startup;
@@ -269,7 +278,16 @@ namespace Playnite
                 try
                 {
                     WaitForOtherInstacesToExit(false);
+                    // Everything until the main window is shown is done by this thread, library can be read in the meantime.
+                    if (!AppSettings.DatabasePath.IsNullOrEmpty())
+                    {
+                        databasePreload = Task.Run(() => GameDatabase.CreateAndPreload(AppSettings.DatabasePath));
+                    }
+
                     ExtensionsInstallResult = ExtensionInstaller.InstallExtensionQueue();
+                    // Has to be done after new add-ons are installed.
+                    var develExtensions = GetDevelExtensions();
+                    installedExtensions = Task.Run(() => ExtensionFactory.GetInstalledManifests(develExtensions));
                     var installedTheme = ExtensionsInstallResult.FirstOrDefault(a => a.InstalledManifest is ThemeManifest && !a.Updated);
                     if (installedTheme?.InstalledManifest != null)
                     {
@@ -302,7 +320,7 @@ namespace Playnite
                     var theme = mode == ApplicationMode.Desktop ? AppSettings.Theme : AppSettings.Fullscreen.Theme;
                     if (theme != ThemeManager.DefaultTheme.Id)
                     {
-                        customTheme = ThemeManager.GetAvailableThemes(mode).Where(a => a.Id == theme).OrderByDescending(a => a.Version).FirstOrDefault();
+                        customTheme = startupLoader.GetTheme(theme);
                         if (customTheme == null)
                         {
                             logger.Error($"Failed to apply theme {theme}, theme not found.");
@@ -348,7 +366,7 @@ namespace Playnite
                 // Must be applied AFTER default app resources are initialized, otherwise custom resource dictionaries won't be properly added to application scope.
                 if (customTheme != null)
                 {
-                    themeLoadError = ThemeManager.ApplyTheme(CurrentNative, customTheme, Mode);
+                    themeLoadError = ThemeManager.ApplyTheme(CurrentNative, customTheme, Mode, startupLoader.GetThemeFiles(customTheme));
                     if (themeLoadError != AddonLoadError.None)
                     {
                         ThemeManager.SetCurrentTheme(null);
@@ -360,7 +378,9 @@ namespace Playnite
                 {
                     try
                     {
-                        if (System.Drawing.FontFamily.Families.Any(a => a.Name == AppSettings.FontFamilyName))
+                        // Enumerates all fonts on every access.
+                        var installedFonts = System.Drawing.FontFamily.Families;
+                        if (installedFonts.Any(a => a.Name == AppSettings.FontFamilyName))
                         {
                             CurrentNative.Resources.Add(
                                 "FontFamily", new FontFamily(AppSettings.FontFamilyName));
@@ -370,7 +390,7 @@ namespace Playnite
                             logger.Error($"Cannot set font {AppSettings.FontFamilyName}, font not found.");
                         }
 
-                        if (System.Drawing.FontFamily.Families.Any(a => a.Name == AppSettings.MonospaceFontFamilyName))
+                        if (installedFonts.Any(a => a.Name == AppSettings.MonospaceFontFamilyName))
                         {
                             CurrentNative.Resources.Add(
                                 "MonospaceFontFamily", new FontFamily(AppSettings.MonospaceFontFamilyName));
@@ -1479,6 +1499,57 @@ namespace Playnite
                 null,
                 Common.Timer.HoursToMilliseconds(4),
                 Common.Timer.HoursToMilliseconds(4));
+        }
+
+        private List<string> GetDevelExtensions()
+        {
+            return AppSettings.DevelExtenions.Where(a => a.Selected == true).Select(a => a.Item).ToList();
+        }
+
+        /// <summary>
+        /// Loads all enabled add-ons.
+        /// </summary>
+        /// <param name="scriptsOnly">Load only scripts, plugins are already loaded by first start wizard.</param>
+        protected void LoadExtensions(bool scriptsOnly)
+        {
+            List<ExtensionManifest> manifests = null;
+            if (!scriptsOnly && installedExtensions != null)
+            {
+                try
+                {
+                    manifests = installedExtensions.GetAwaiter().GetResult();
+                }
+                catch (Exception e)
+                {
+                    logger.Error(e, "Failed to get installed extensions in background.");
+                }
+            }
+
+            installedExtensions = null;
+            manifests = manifests ?? ExtensionFactory.GetInstalledManifests(GetDevelExtensions());
+            if (!scriptsOnly)
+            {
+                Extensions.LoadPlugins(AppSettings.DisabledPlugins, CmdLine.SafeStartup, manifests);
+            }
+
+            Extensions.LoadScripts(AppSettings.DisabledPlugins, CmdLine.SafeStartup, manifests);
+        }
+
+        protected GameDatabase CreateDatabase()
+        {
+            try
+            {
+                if (databasePreload != null)
+                {
+                    return databasePreload.GetAwaiter().GetResult();
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, "Failed to read library ahead of time.");
+            }
+
+            return new GameDatabase();
         }
 
         public bool MigrateDatabase()

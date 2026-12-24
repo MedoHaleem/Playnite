@@ -24,11 +24,9 @@ namespace Playnite.Database
 
         private void RemoveUsage(Guid id)
         {
-            foreach (var game in db.Games.Where(a => a.TagIds?.Contains(id) == true))
-            {
-                game.TagIds.Remove(id);
-                db.Games.Update(game);
-            }
+            var games = db.Games.Where(a => a.TagIds?.Contains(id) == true).ToList();
+            games.ForEach(game => game.TagIds.Remove(id));
+            db.Games.Update(games);
         }
 
         public override bool Remove(Tag itemToRemove)

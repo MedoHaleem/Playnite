@@ -198,6 +198,7 @@ namespace Playnite.Emulators
                 throw new Exception($"{directory} not found.");
             }
 
+            var regex = new Regex(profile.StartupExecutable, RegexOptions.IgnoreCase);
             var fileEnumerator = new SafeFileEnumerator(directory, "*.*", SearchOption.AllDirectories);
             foreach (var file in fileEnumerator)
             {
@@ -207,7 +208,6 @@ namespace Playnite.Emulators
                 }
 
                 var relativePath = file.FullName.Replace(Path.GetDirectoryName(file.FullName), "").Trim(Path.DirectorySeparatorChar);
-                var regex = new Regex(profile.StartupExecutable, RegexOptions.IgnoreCase);
                 if (regex.IsMatch(relativePath))
                 {
                     if (relative)

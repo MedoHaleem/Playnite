@@ -1,8 +1,8 @@
-﻿using Playnite.Common;
-using Playnite.Converters;
+﻿using Playnite.Converters;
 using Playnite.Extensions.Markup;
 using Playnite.SDK;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -19,6 +19,48 @@ namespace Playnite
 {
     public class MenuHelpers
     {
+        private const int maxCachedIcons = 200;
+        private const int maxCachedIconPixels = 256 * 256;
+        private static readonly ConcurrentDictionary<string, (DateTime modified, BitmapSource bitmap)> iconCache =
+            new ConcurrentDictionary<string, (DateTime modified, BitmapSource bitmap)>(StringComparer.OrdinalIgnoreCase);
+
+        // Menus are generated again every time they are opened and add-ons use the same icon for many items.
+        private static BitmapSource GetBitmap(string path)
+        {
+            if (path.IsNullOrEmpty())
+            {
+                return null;
+            }
+
+            // Add-ons can replace their icons any time.
+            var modified = System.IO.File.GetLastWriteTimeUtc(path);
+            if (iconCache.TryGetValue(path, out var cached) && cached.modified == modified)
+            {
+                return cached.bitmap;
+            }
+
+            var bitmap = BitmapExtensions.BitmapFromFile(path);
+            if (bitmap?.IsFrozen == true && bitmap.PixelWidth * bitmap.PixelHeight <= maxCachedIconPixels)
+            {
+                if (iconCache.Count >= maxCachedIcons)
+                {
+                    iconCache.Clear();
+                }
+
+                iconCache[path] = (modified, bitmap);
+            }
+
+            return bitmap;
+        }
+
+        private static System.Windows.Controls.Image GetImage(string path, double height, double width)
+        {
+            var image = GetBitmap(path).ToImage();
+            image.Height = height;
+            image.Width = width;
+            return image;
+        }
+
         public static object GetIcon(string iconName, double imageHeight = 16, double imageWidth = 16)
         {
             if (iconName.IsNullOrEmpty())
@@ -31,7 +73,7 @@ namespace Playnite
             {
                 if (resource is string stringIcon)
                 {
-                    return Images.GetImageFromFile(ThemeFile.GetFilePath(stringIcon), BitmapScalingMode.Fant, imageHeight, imageWidth);
+                    return GetImage(ThemeFile.GetFilePath(stringIcon), imageHeight, imageWidth);
                 }
                 else if (resource is BitmapImage bitmap)
                 {
@@ -58,14 +100,14 @@ namespace Playnite
             }
             else if (System.IO.File.Exists(iconName))
             {
-                return BitmapExtensions.BitmapFromFile(iconName)?.ToImage();
+                return GetBitmap(iconName)?.ToImage();
             }
             else
             {
                 var themeFile = ThemeFile.GetFilePath(iconName);
                 if (themeFile != null)
                 {
-                    return Images.GetImageFromFile(themeFile, BitmapScalingMode.Fant, imageHeight, imageWidth);
+                    return GetImage(themeFile, imageHeight, imageWidth);
                 }
             }
 

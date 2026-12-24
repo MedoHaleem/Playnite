@@ -49,7 +49,7 @@ namespace Playnite.Database
             if (SettingsCollection.Count() == 0)
             {
                 var settings = new GameScannersSettings { CrcExcludeFileTypes = new List<string> { "*.chd" } };
-                SettingsCollection.Insert(settings);
+                WriteStorage(() => SettingsCollection.Insert(settings));
                 return settings;
             }
             else
@@ -61,7 +61,7 @@ namespace Playnite.Database
         public void SetSettings(GameScannersSettings settings)
         {
             settings.Id = 0;
-            SettingsCollection.Upsert(settings);
+            WriteStorage(() => SettingsCollection.Upsert(settings));
         }
     }
 }

@@ -21,15 +21,17 @@ using System.Windows.Media.Imaging;
 using System.Drawing.Imaging;
 using System.Windows.Threading;
 
-// PlayniteBench.exe run  <data|start|app> <workDir> <outFile> [profile=<op>] [only=<part>]   starts itself on a hidden desktop and waits
-// PlayniteBench.exe data|start|app                                        does the measuring
-// Parts of the app script: scroll, select, filter, group, update, panels, switch.
+// PlayniteBench.exe run  <data|more|start|app> <workDir> <outFile> [profile=<op>] [only=<part>] [pictures]   starts itself on a hidden desktop and waits
+// PlayniteBench.exe data|more|start|app                                     does the measuring
+// Parts of the app script: scroll, select, filter, group, update, search, menu, panels, switch. More: import, log, settings (MoreBench.cs).
 // workDir contains "library" (a COPY of a library), "userdata", "config.template.json" and optionally "addons" (<add-on>/Localization).
 static class Program
 {
     struct Result { public string Name; public double Ms, Mb; public int Gc2; }
     static readonly List<Result> results = new List<Result>();
     public static string ProfileOp, OutFile, Only;
+    // Pictures of the window as a proof that it still looks the same. Not taken in runs that are about time.
+    public static bool Pictures;
     static Sampler sampler;
 
     [STAThread]
@@ -40,6 +42,7 @@ static class Program
 
         OutFile = args[2];
         ProfileOp = args.FirstOrDefault(a => a.StartsWith("profile="))?.Substring(8);
+        Pictures = args.Contains("pictures");
         File.Delete(OutFile + ".error.txt");
         Only = args.FirstOrDefault(a => a.StartsWith("only="))?.Substring(5);
         AppDomain.CurrentDomain.UnhandledException += (s, e) => { File.WriteAllText(OutFile + ".error.txt", e.ExceptionObject.ToString()); Process.GetCurrentProcess().Kill(); };
@@ -52,11 +55,13 @@ static class Program
             File.Delete(PlaynitePaths.SafeStartupFlagFile);
             File.Copy(Path.Combine(args[1], "config.template.json"), Path.Combine(userData, "config.json"), true);
             // The same thing that Playnite does, startup depends on it a lot.
-            FileSystem.CreateDirectory(PlaynitePaths.JitProfilesPath);
-            System.Runtime.ProfileOptimization.SetProfileRoot(PlaynitePaths.JitProfilesPath);
-            System.Runtime.ProfileOptimization.StartProfile(args[0] == "data" ? "data" : "desktop");
+            // Methods are matched by build, so every build needs its own profile. The first run after build is therefore always slower.
+            var profiles = Path.Combine(PlaynitePaths.ProgramPath, "JITProfiles.bench");
+            FileSystem.CreateDirectory(profiles);
+            System.Runtime.ProfileOptimization.SetProfileRoot(profiles);
+            System.Runtime.ProfileOptimization.StartProfile(args[0] == "data" || args[0] == "more" ? "data" : "desktop");
             if (args[0] == "resources") { ResourceCheck.Run(OutFile, args[3], args[4], args.Contains("index")); return 0; }
-            if (args[0] == "data") DataBench.Run(Path.Combine(args[1], "library"));
+            if (args[0] == "data" || args[0] == "more") DataBench.Run(Path.Combine(args[1], "library"), args[0] == "more");
             else AppBench.Run(Path.Combine(args[1], "library"), args[0] == "start");
             Save();
             return 0;
@@ -120,9 +125,17 @@ static class DataBench
         return db;
     }
 
-    public static void Run(string library)
+    public static void Run(string library, bool more)
     {
         typeof(Playnite.SDK.Data.Serialization).GetMethod("Init", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public).Invoke(null, new object[] { new DataSerializer() });
+        if (more)
+        {
+            PlayniteSettings.ConfigureLogger();
+            var opened = Open(library);
+            MoreBench.Data(opened, NewSettings(GroupableField.None)); opened.Dispose();
+            return;
+        }
+
         for (int i = 0; i < 4; i++)
         {
             GameDatabase temp = null;
@@ -215,13 +228,16 @@ class BenchApplication : DesktopApplication
         AppBench.Mark("startup.3.modelsCreated");
         typeof(DesktopApplication).GetMethod("OpenMainViewAsync", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(this, new object[] { false });
         AppBench.Mark("startup.4.libraryOpened");
+        if (Program.ProfileOp == "uiReady") Program.StartSampling();
         CurrentNative.Dispatcher.BeginInvoke(new Action(() =>
         {
             AppBench.Mark("startup.5.uiReady");
-            if (Program.ProfileOp == "startup") Program.StopSampling();
+            if (Program.ProfileOp == "startup" || Program.ProfileOp == "uiReady") Program.StopSampling();
             try { if (!AppBench.StartupOnly) AppBench.Script(this); }
             catch (Exception e) { File.WriteAllText(Program.OutFile + ".error.txt", e.ToString()); }
             Program.Save();
+            // Saves the profile, older builds do that only when they are closed normally.
+            if (AppBench.StartupOnly) System.Runtime.ProfileOptimization.StartProfile(null);
             Database.Dispose();
             Process.GetCurrentProcess().Kill();
         }), DispatcherPriority.ContextIdle);
@@ -286,6 +302,7 @@ static class AppBench
         Program.Record($"info.{name}.tilesBelow", bottoms.Count(a => a >= 1.15));
         Program.Record($"info.{name}.tilesHiddenAbove", bottoms.Count(a => a <= 0));
         Program.Record($"info.{name}.builtPages", bottoms.Max());
+        if (!Program.Pictures) return;
         var content = (FrameworkElement)VisualTreeHelper.GetChild(window, 0);
         var bmp = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         bmp.Render(content);
@@ -375,6 +392,9 @@ static class AppBench
             Program.Measure("grid.update.200", () => { using (app.Database.BufferedUpdate()) foreach (var g in some) app.Database.Games.Update(g); }); Settle(150);
         }
 
+        if (Part("search")) MoreBench.Search(app);
+        if (Part("menu")) MoreBench.Menu(app, window, Entries(), Settle);
+
         for (int i = 0; i < 3 && Part("panels"); i++)
         {
             Program.Measure("panel.filter.open", () => settings.FilterPanelVisible = true); Settle(200);
@@ -388,6 +408,7 @@ static class AppBench
             Program.Measure("switch.Details", () => view.GamesViewType = DesktopView.Details); Settle();
             if (i == 0)
             {
+                MoreBench.Browse(app, Entries(), Settle);
                 Scroll("details.scroll.page", 20, 1);
                 list = Entries();
                 for (int n = 0; n < 15; n++)
